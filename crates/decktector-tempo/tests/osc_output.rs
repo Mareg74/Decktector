@@ -541,6 +541,20 @@ async fn a_config_change_resends_bpm_but_not_the_beat() {
 }
 
 #[tokio::test]
+async fn an_identical_config_sends_nothing_again() {
+    let (rig, receiver) =
+        Rig::with_one_receiver(vec![("/bpm", bpm_kind(BpmRefresh::OnChange))]).await;
+    tokio::task::yield_now().await;
+    rig.update_deck(deck(1, true, 128.0, None));
+    receiver.wait_for("/bpm").await;
+    receiver.assert_quiet().await;
+
+    rig.service.set_config(rig.service.config());
+
+    receiver.assert_quiet().await;
+}
+
+#[tokio::test]
 async fn disabled_output_sends_nothing() {
     let (rig, receiver) =
         Rig::with_one_receiver(vec![("/bpm", bpm_kind(BpmRefresh::OnChange))]).await;

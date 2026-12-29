@@ -48,10 +48,16 @@ impl TempoOutputService {
 
     /// Applies `config`. Whatever is unusable in it (a bad host, an invalid
     /// address...) is left out and reported in the status, never refused.
-    /// BPM messages are sent again right after a change; beats are not.
+    /// BPM messages are sent again right after a change; beats are not. The
+    /// config already in use changes nothing.
     pub fn set_config(&self, config: TempoOutputConfig) {
+        // Held until the send, so that concurrent calls cannot cross.
+        let mut current = lock(&self.config);
+        if *current == config {
+            return;
+        }
         let valid = Arc::new(config.validate());
-        *lock(&self.config) = config;
+        *current = config;
         self.valid_config_tx.send_replace(valid);
     }
 
