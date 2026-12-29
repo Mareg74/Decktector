@@ -1,3 +1,4 @@
+import { withTypedPort } from '../lib/tempo-output-config'
 import type { OscTarget, TargetIssue } from '../model'
 import { TempoDraftNumberInput } from './TempoDraftNumberInput'
 import { TempoIssueList } from './TempoIssueList'
@@ -45,7 +46,7 @@ function TempoTargetRow({
           label={`${target.name} port`}
           placeholder="8000"
           value={target.port}
-          onCommit={(port) => onChange({ ...target, port })}
+          onCommit={(port) => onChange(withTypedPort(target, String(port)))}
         />
         <button
           type="button"

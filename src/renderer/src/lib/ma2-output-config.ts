@@ -1,9 +1,9 @@
 import type { Ma2OutputConfig, Ma2OutputStatus, SpeedMasterRoute } from '../model'
 import { isRecord } from './is-record'
+import { isPort } from './port'
 import { MASTER_SOURCE, parseSelectableSource } from './tempo-messages'
 import { uniqueById } from './tempo-output-config'
 
-const MAX_PORT = 65535
 const SPEED_MASTER_COUNT = 16
 
 /** The N of each Speed Master 3.N a route can drive. */
@@ -19,16 +19,6 @@ export const DEFAULT_MA2_OUTPUT: Ma2OutputConfig = {
   port: 30000,
   user: '',
   routes: [{ id: 'default', source: MASTER_SOURCE, speedMaster: 1 }]
-}
-
-function isPort(value: unknown): value is number {
-  return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= MAX_PORT
-}
-
-/** The port typed in a field, or `null` when it is not one. */
-export function parsePort(text: string): number | null {
-  const port = Number(text)
-  return isPort(port) ? port : null
 }
 
 function parseRoute(raw: unknown): SpeedMasterRoute | null {

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 
-import { describeMa2Status, parsePort } from '../lib/ma2-output-config'
+import { describeMa2Status } from '../lib/ma2-output-config'
+import { parsePort } from '../lib/port'
 import type { Ma2OutputConfig } from '../model'
 import { connectMa2OutputStatus, useMa2OutputStore } from '../state/ma2-output'
 import { useSettings } from '../state/settings'

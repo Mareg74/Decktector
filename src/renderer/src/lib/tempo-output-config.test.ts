@@ -6,7 +6,8 @@ import {
   omitLegacyTempoSettings,
   parseTempoOutputEnabled,
   sanitizeOscMessages,
-  sanitizeOscTargets
+  sanitizeOscTargets,
+  withTypedPort
 } from './tempo-output-config'
 
 describe('createTarget', () => {
@@ -31,7 +32,7 @@ describe('sanitizeOscTargets', () => {
   const target = createTarget('a', [])
 
   it('keeps well-shaped entries, wrong values included', () => {
-    const typing = { ...target, id: 'b', host: 'typing', port: 0 }
+    const typing = { ...target, id: 'b', host: 'typing' }
     expect(sanitizeOscTargets([target, typing])).toEqual([target, typing])
   })
 
@@ -44,8 +45,39 @@ describe('sanitizeOscTargets', () => {
     }
   })
 
+  it('keeps both ends of the port range', () => {
+    const ends = [
+      { ...target, port: 1 },
+      { ...target, id: 'b', port: 65535 }
+    ]
+    expect(sanitizeOscTargets(ends)).toEqual(ends)
+  })
+
+  it('gives a stored port the backend cannot read the default one, keeping the target', () => {
+    const stored = { ...target, name: 'Desk', host: '10.0.0.5', enabled: false }
+    for (const port of [-1, 80.5, 0, 70000, 80001, Number.NaN, null, '8001', undefined]) {
+      expect(sanitizeOscTargets([{ ...stored, port }])).toEqual([{ ...stored, port: 8000 }])
+    }
+  })
+
   it('keeps the first of two entries sharing an id', () => {
     expect(sanitizeOscTargets([target, { ...target, name: 'dup' }])).toEqual([target])
+  })
+})
+
+describe('withTypedPort', () => {
+  const target = createTarget('a', [])
+
+  it('takes an integer port from 1 to 65535', () => {
+    for (const port of [1, 8001, 65535]) {
+      expect(withTypedPort(target, String(port))).toEqual({ ...target, port })
+    }
+  })
+
+  it('leaves the target alone for anything else', () => {
+    for (const text of ['-1', '80.5', '0', '70000', '80001', '', 'abc']) {
+      expect(withTypedPort(target, text)).toBe(target)
+    }
   })
 })
 

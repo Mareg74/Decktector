@@ -1,5 +1,6 @@
 import type { OscMessageConfig, OscTarget } from '../model'
 import { isRecord } from './is-record'
+import { isPort, parsePort } from './port'
 import { parseMessageKind, parseTempoSource } from './tempo-messages'
 
 /** Where a freshly added target points: this machine, on the port MadMapper listens on by default. */
@@ -29,12 +30,19 @@ function parseTarget(raw: unknown): OscTarget | null {
     typeof raw.id !== 'string' ||
     typeof raw.name !== 'string' ||
     typeof raw.host !== 'string' ||
-    typeof raw.port !== 'number' ||
     typeof raw.enabled !== 'boolean'
   ) {
     return null
   }
-  return { id: raw.id, name: raw.name, host: raw.host, port: raw.port, enabled: raw.enabled }
+  // One port the backend cannot read makes it refuse the whole config.
+  const port = isPort(raw.port) ? raw.port : NEW_TARGET_PORT
+  return { id: raw.id, name: raw.name, host: raw.host, port, enabled: raw.enabled }
+}
+
+/** `target` on the port typed in its field; unchanged when that is not a port. */
+export function withTypedPort(target: OscTarget, text: string): OscTarget {
+  const port = parsePort(text)
+  return port === null ? target : { ...target, port }
 }
 
 function parseMessage(raw: unknown): OscMessageConfig | null {
@@ -74,7 +82,8 @@ export function uniqueById<T extends { id: string }>(entries: readonly T[]): T[]
 /**
  * Rebuilds a target list from untrusted input (persisted storage, another
  * window's broadcast). Anything that is not exactly the current shape is
- * dropped; wrong values the user may be half-way through typing are kept.
+ * dropped; wrong values the user may be half-way through typing are kept, except
+ * for a port out of range, which gets the default one.
  */
 export function sanitizeOscTargets(raw: unknown): OscTarget[] {
   if (!Array.isArray(raw)) return []

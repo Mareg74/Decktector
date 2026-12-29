@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createMessage } from '../lib/tempo-messages'
 import { createTarget } from '../lib/tempo-output-config'
 import { DEFAULT_SETTINGS, mergePersistedSettings } from './settings'
+import { toTempoOutputConfig } from './tempo-output-sync'
 
 describe('tempo output settings', () => {
   it('defaults to disabled, with no target and no message', () => {
@@ -40,6 +41,19 @@ describe('tempo output settings', () => {
     expect(merged).not.toHaveProperty('tempoOutputAddressPrefix')
     expect(merged).not.toHaveProperty('tempoOutputScope')
     expect(merged).not.toHaveProperty('tempoOutputSendBeat')
+  })
+
+  it('pushes a readable port after restoring one that was stored out of range', () => {
+    const stored = { ...createTarget('t', []), host: '192.168.1.20', port: 80001 }
+    const merged = mergePersistedSettings(
+      { tempoOutputEnabled: false, tempoOutputTargets: [stored] },
+      DEFAULT_SETTINGS
+    )
+    expect(toTempoOutputConfig(merged)).toEqual({
+      enabled: false,
+      targets: [{ ...stored, port: 8000 }],
+      messages: []
+    })
   })
 
   it('falls back to the defaults for hand-edited storage', () => {

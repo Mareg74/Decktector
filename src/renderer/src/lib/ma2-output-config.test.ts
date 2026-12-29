@@ -6,7 +6,6 @@ import {
   DEFAULT_MA2_OUTPUT,
   describeMa2Status,
   parseMa2Password,
-  parsePort,
   sanitizeMa2Output,
   SPEED_MASTERS,
   speedMastersOfOthers
@@ -78,15 +77,6 @@ describe('parseMa2Password', () => {
   it('keeps a string as it is, and anything else becomes empty', () => {
     expect(parseMa2Password(' pass word ')).toBe(' pass word ')
     for (const raw of [undefined, null, 7, {}, ['x']]) expect(parseMa2Password(raw)).toBe('')
-  })
-})
-
-describe('parsePort', () => {
-  it('reads what was typed, or null when it is not a port', () => {
-    expect(parsePort(' 30001 ')).toBe(30001)
-    for (const text of ['', ' ', 'abc', '0', '-1', '65536', '1.5']) {
-      expect(parsePort(text)).toBeNull()
-    }
   })
 })
 
