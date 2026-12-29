@@ -22,6 +22,10 @@ pub(super) const BEATS_PER_BAR: u8 = 4;
 const BEAT_EPSILON_MS: f64 = 1e-6;
 const MS_PER_MINUTE: f64 = 60_000.0;
 
+/// How far ahead of its speed a playhead may be before it counts as a jump:
+/// more than the jitter of a simulation's ticks.
+const JUMP_TOLERANCE_MS: f64 = 30.0;
+
 /// One beat: where it starts, how long it lasts, and its place in the bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Beat {
@@ -116,14 +120,37 @@ impl<'track> BeatMap<'track> {
     }
 }
 
-/// Reports each beat the playing decks reach, once.
+/// Reports each beat the playing decks reach, once, and again when a deck
+/// jumps inside it or loops back over it: the beat then began at another time.
 ///
 /// A simulation only looks at its decks once per tick, so a beat is noticed
 /// late; it is dated back to when the playhead actually passed its start.
 #[derive(Default)]
 pub(super) struct BeatReporter {
-    /// Where the last reported beat of each playing deck starts in its track.
-    reported: HashMap<DeckId, f64>,
+    /// Where each playing deck was last seen.
+    seen: HashMap<DeckId, Sighting>,
+}
+
+/// Where a playing deck stood, and when.
+#[derive(Clone, Copy)]
+struct Sighting {
+    beat_start_ms: f64,
+    playhead_ms: f64,
+    at: Instant,
+}
+
+impl Sighting {
+    /// Whether the deck, moving at `rate`, got from here to `next` without
+    /// leaving the beat or jumping.
+    ///
+    /// Being behind its speed is not a jump: after a late tick, the scripted
+    /// simulation moves its playheads by one normal tick all the same.
+    fn leads_to(&self, next: &Sighting, rate: f64) -> bool {
+        let elapsed_ms = next.at.saturating_duration_since(self.at).as_secs_f64() * 1000.0;
+        let furthest_ms = self.playhead_ms + elapsed_ms * rate + JUMP_TOLERANCE_MS;
+        self.beat_start_ms == next.beat_start_ms
+            && (self.playhead_ms..=furthest_ms).contains(&next.playhead_ms)
+    }
 }
 
 impl BeatReporter {
@@ -141,14 +168,20 @@ impl BeatReporter {
         let (Some(beat_in_measure), Some(start_ms), Some(playhead_ms)) =
             (deck.beat_in_measure, beat_start_ms, deck.playhead_ms)
         else {
-            self.reported.remove(&deck.deck_id);
+            self.seen.remove(&deck.deck_id);
             return;
         };
-        if self.reported.insert(deck.deck_id, start_ms) == Some(start_ms) {
+        let rate = 1.0 + deck.pitch / 100.0;
+        let sighting = Sighting {
+            beat_start_ms: start_ms,
+            playhead_ms,
+            at: now,
+        };
+        let previous = self.seen.insert(deck.deck_id, sighting);
+        if previous.is_some_and(|previous| previous.leads_to(&sighting, rate)) {
             return;
         }
 
-        let rate = 1.0 + deck.pitch / 100.0;
         // A deck slowed to a standstill gives no usable duration.
         let since_beat = Duration::try_from_secs_f64((playhead_ms - start_ms) / rate / 1000.0)
             .unwrap_or_default();
@@ -262,6 +295,12 @@ mod tests {
             let beat = self.beats.try_recv().ok()?;
             Some((beat.beat_in_measure, self.now - beat.at))
         }
+
+        /// The same, `elapsed_ms` after the previous look.
+        fn see_after(&mut self, elapsed_ms: u64, deck: &DeckState) -> Option<(u8, Duration)> {
+            self.now += Duration::from_millis(elapsed_ms);
+            self.see(deck)
+        }
     }
 
     #[test]
@@ -272,10 +311,71 @@ mod tests {
             reports.see(&deck_at(620.0, PlayState::Playing, 0.0)),
             Some((2, Duration::from_millis(120)))
         );
-        assert_eq!(reports.see(&deck_at(820.0, PlayState::Playing, 0.0)), None);
         assert_eq!(
-            reports.see(&deck_at(1_020.0, PlayState::Playing, 0.0)),
+            reports.see_after(200, &deck_at(820.0, PlayState::Playing, 0.0)),
+            None
+        );
+        assert_eq!(
+            reports.see_after(200, &deck_at(1_020.0, PlayState::Playing, 0.0)),
             Some((3, Duration::from_millis(20)))
+        );
+    }
+
+    #[test]
+    fn a_one_beat_loop_reports_its_beat_every_time_round() {
+        let mut reports = Reports::new();
+        reports.see(&deck_at(980.0, PlayState::Playing, 0.0));
+
+        for _ in 0..3 {
+            assert_eq!(
+                reports.see_after(30, &deck_at(510.0, PlayState::Playing, 0.0)),
+                Some((2, Duration::from_millis(10)))
+            );
+            assert_eq!(
+                reports.see_after(470, &deck_at(980.0, PlayState::Playing, 0.0)),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_jump_inside_a_beat_reports_it_again() {
+        let mut reports = Reports::new();
+        reports.see(&deck_at(700.0, PlayState::Playing, 0.0));
+
+        // Back, then forward, both on the spot.
+        assert_eq!(
+            reports.see(&deck_at(550.0, PlayState::Playing, 0.0)),
+            Some((2, Duration::from_millis(50)))
+        );
+        assert_eq!(
+            reports.see(&deck_at(900.0, PlayState::Playing, 0.0)),
+            Some((2, Duration::from_millis(400)))
+        );
+    }
+
+    #[test]
+    fn uneven_ticks_are_not_jumps() {
+        let mut reports = Reports::new();
+        reports.see(&deck_at(510.0, PlayState::Playing, 0.0));
+
+        // Seen a little early, very late, then not moving at all.
+        for (elapsed_ms, position_ms) in [(20, 543.0), (200, 576.0), (0, 576.0)] {
+            assert_eq!(
+                reports.see_after(elapsed_ms, &deck_at(position_ms, PlayState::Playing, 0.0)),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_pitched_deck_moving_on_is_not_a_jump() {
+        let mut reports = Reports::new();
+        reports.see(&deck_at(510.0, PlayState::Playing, 100.0));
+
+        assert_eq!(
+            reports.see_after(200, &deck_at(910.0, PlayState::Playing, 100.0)),
+            None
         );
     }
 
