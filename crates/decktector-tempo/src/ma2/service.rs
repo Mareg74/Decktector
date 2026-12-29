@@ -106,13 +106,17 @@ impl Ma2OutputService {
         });
     }
 
-    /// Sets the password to log in with, and logs in again even if it is
-    /// the same: that is how the user retries at once after a refusal.
+    /// Sets the password to log in with: a new one closes the current
+    /// session and logs in again, the one already in use changes nothing.
     /// `None` logs in with an empty one. Call it before the first
     /// [`Self::set_config`], or the first login goes without it.
     pub fn set_password(&self, password: Option<Password>) {
-        self.settings_tx
-            .send_modify(|settings| settings.password = password.map(Arc::new));
+        self.settings_tx.send_if_modified(|settings| {
+            let changed = settings.password.as_deref().map(Password::expose)
+                != password.as_ref().map(Password::expose);
+            settings.password = password.map(Arc::new);
+            changed
+        });
     }
 
     /// Subscribes to status changes. Pair with [`Self::status`] to hydrate a

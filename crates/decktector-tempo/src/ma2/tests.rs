@@ -508,6 +508,34 @@ async fn a_new_password_is_tried_at_once() {
 }
 
 #[tokio::test]
+async fn an_unchanged_password_keeps_the_connection() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    let mut connection = console.accept_login().await;
+    rig.wait_for_state(Ma2State::Connected).await;
+
+    rig.service.set_password(password(PASSWORD));
+
+    connection.assert_quiet().await;
+    rig.update_deck(playing(1, 128.0));
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 128");
+}
+
+#[tokio::test]
+async fn a_new_password_reconnects() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    let mut connection = console.accept_login().await;
+    rig.wait_for_state(Ma2State::Connected).await;
+
+    rig.service.set_password(password("other"));
+
+    connection.assert_closed().await;
+    let mut connection = console.accept().await;
+    assert_eq!(connection.next_line().await, "Login \"vj\" \"other\"");
+}
+
+#[tokio::test]
 async fn an_unknown_reply_still_sends_and_reports_unconfirmed() {
     let console = Console::start().await;
     let rig = Rig::start(config(console.address()), impatient());

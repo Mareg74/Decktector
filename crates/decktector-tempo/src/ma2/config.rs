@@ -90,7 +90,8 @@ impl Password {
         Ok(Self(value))
     }
 
-    /// For [`super::command::login_line`] alone.
+    /// For [`super::command::login_line`], and for the service to tell a new
+    /// password from the one in use.
     pub(super) fn expose(&self) -> &str {
         &self.0
     }
