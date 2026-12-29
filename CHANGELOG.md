@@ -13,6 +13,10 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-29
+
+The decks' BPM sent to lighting and video software, over OSC, Ableton Link or grandMA2.
+
 ### Added
 
 - **BPM output** — a new Settings tab sends the decks' BPM to lighting and video
