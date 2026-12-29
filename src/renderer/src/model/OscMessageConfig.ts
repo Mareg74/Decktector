@@ -15,7 +15,7 @@ id: string,
  */
 enabled: boolean, source: TempoSource, kind: MessageKind, 
 /**
- * The OSC address, e.g. `/decktective/master/bpm`.
+ * The OSC address, e.g. `/decktector/master/bpm`.
  */
 address: string, 
 /**

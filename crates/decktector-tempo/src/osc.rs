@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn accepts_plain_addresses() {
-        assert!(is_valid_address("/decktective/master/bpm"));
+        assert!(is_valid_address("/decktector/master/bpm"));
         assert!(is_valid_address("/deck/1/beat"));
         assert!(is_valid_address("/a-b_c.d"));
     }
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn rejects_addresses_without_a_leading_slash() {
         assert!(!is_valid_address(""));
-        assert!(!is_valid_address("decktective"));
+        assert!(!is_valid_address("decktector"));
     }
 
     #[test]

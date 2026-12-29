@@ -13,6 +13,7 @@ import {
   withTargetToggled,
   withoutTarget
 } from './tempo-messages'
+import { sanitizeOscMessages } from './tempo-output-config'
 
 const deck3 = { type: 'deck', deckId: 3 } as const
 
@@ -23,14 +24,14 @@ describe('createMessage', () => {
       enabled: true,
       source: { type: 'master' },
       kind: { type: 'bpm', refresh: 'onChangeAndEverySecond' },
-      address: '/decktective/master/bpm',
+      address: '/decktector/master/bpm',
       targetIds: []
     })
   })
 
   it('gives bar start and each beat their addresses', () => {
-    expect(createMessage('m', 'barStart').address).toBe('/decktective/master/bar')
-    expect(createMessage('m', 'eachBeat').address).toBe('/decktective/master/beat')
+    expect(createMessage('m', 'barStart').address).toBe('/decktector/master/bar')
+    expect(createMessage('m', 'eachBeat').address).toBe('/decktector/master/beat')
   })
 
   it('starts a custom message empty, sending a raw float on BPM', () => {
@@ -48,9 +49,9 @@ describe('createMessage', () => {
 
 describe('defaultAddress', () => {
   it('follows the deck for deck sources', () => {
-    expect(defaultAddress('bpm', deck3)).toBe('/decktective/deck/3/bpm')
-    expect(defaultAddress('barStart', deck3)).toBe('/decktective/deck/3/bar')
-    expect(defaultAddress('eachBeat', deck3)).toBe('/decktective/deck/3/beat')
+    expect(defaultAddress('bpm', deck3)).toBe('/decktector/deck/3/bpm')
+    expect(defaultAddress('barStart', deck3)).toBe('/decktector/deck/3/bar')
+    expect(defaultAddress('eachBeat', deck3)).toBe('/decktector/deck/3/beat')
   })
 })
 
@@ -58,8 +59,14 @@ describe('withSource', () => {
   it('moves the default address along with the source', () => {
     const moved = withSource(createMessage('m', 'bpm'), deck3)
     expect(moved.source).toEqual(deck3)
-    expect(moved.address).toBe('/decktective/deck/3/bpm')
-    expect(withSource(moved, { type: 'master' }).address).toBe('/decktective/master/bpm')
+    expect(moved.address).toBe('/decktector/deck/3/bpm')
+    expect(withSource(moved, { type: 'master' }).address).toBe('/decktector/master/bpm')
+  })
+
+  it('keeps an address saved under the former app name', () => {
+    const saved = { ...createMessage('m', 'bpm'), address: '/decktective/master/bpm' }
+    expect(sanitizeOscMessages([saved])).toEqual([saved])
+    expect(withSource(saved, { type: 'deck', deckId: 3 }).address).toBe('/decktective/master/bpm')
   })
 
   it('never overwrites an address edited by hand', () => {

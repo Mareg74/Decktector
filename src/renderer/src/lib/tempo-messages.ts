@@ -14,7 +14,7 @@ export type CustomValueType = CustomValue['type']
 type CustomKind = Extract<MessageKind, { type: 'custom' }>
 
 /** Address root every default address starts with. */
-const DEFAULT_ADDRESS_ROOT = '/decktective'
+const DEFAULT_ADDRESS_ROOT = '/decktector'
 
 const DEFAULT_REFRESH: BpmRefresh = 'onChangeAndEverySecond'
 const DEFAULT_BPM_DECIMALS = 2

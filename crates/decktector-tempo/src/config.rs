@@ -134,7 +134,7 @@ pub struct OscMessageConfig {
     pub enabled: bool,
     pub source: TempoSource,
     pub kind: MessageKind,
-    /// The OSC address, e.g. `/decktective/master/bpm`.
+    /// The OSC address, e.g. `/decktector/master/bpm`.
     pub address: String,
     /// The targets (by [`OscTarget::id`]) that receive this message.
     pub target_ids: Vec<String>,
