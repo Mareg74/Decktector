@@ -58,6 +58,7 @@ pub(super) struct NetworkSession {
 impl NetworkSession {
     /// Joins the session on the network, whose tempo then wins over
     /// `initial_bpm`, or starts one. Starts Link's own threads.
+    /// A C++ exception thrown meanwhile cannot be caught from Rust and aborts the app.
     pub fn open(initial_bpm: f64) -> Self {
         let link = AblLink::new(initial_bpm);
         link.enable(true);
