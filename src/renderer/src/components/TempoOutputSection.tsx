@@ -1,15 +1,15 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect } from 'react'
 
 import { createMessage, withoutTarget, type MessageType } from '../lib/tempo-messages'
 import { createTarget } from '../lib/tempo-output-config'
 import { describeTempoStatus } from '../lib/tempo-status'
 import type { OscMessageConfig, OscTarget } from '../model'
 import { useSettings } from '../state/settings'
-import { useDecktectorStore } from '../state/store'
 import { connectTempoOutputStatus, useTempoOutputStore } from '../state/tempo-output'
 import { ToggleRow } from './SettingControls'
 import { TempoMessagesEditor } from './TempoMessagesEditor'
 import { TempoTargetsEditor } from './TempoTargetsEditor'
+import { useConnectedDeckIds } from './useConnectedDeckIds'
 
 function replaceById<T extends { id: string }>(entries: readonly T[], changed: T): T[] {
   return entries.map((entry) => (entry.id === changed.id ? changed : entry))
@@ -22,11 +22,9 @@ export function TempoOutputSection(): React.JSX.Element {
   const messages = useSettings((s) => s.tempoOutputMessages)
   const update = useSettings((s) => s.update)
   const status = useTempoOutputStore((s) => s.status)
-  const devices = useDecktectorStore((s) => s.devices)
+  const connectedDeckIds = useConnectedDeckIds()
 
   useEffect(() => connectTempoOutputStatus(), [])
-
-  const connectedDeckIds = useMemo(() => new Set(devices.map((device) => device.deckId)), [devices])
 
   const addTarget = (): void =>
     update('tempoOutputTargets', [...targets, createTarget(crypto.randomUUID(), targets)])

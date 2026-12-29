@@ -6,6 +6,8 @@ import { parseCustomLogo, type CustomLogo } from '../lib/custom-logo'
 import { DEFAULT_ON_AIR_SOURCE, parseOnAirSource, type OnAirSource } from '../lib/deck-activity'
 import { sanitizeDeckLabels, type DeckLabels } from '../lib/deck-labels'
 import { sanitizeDeckOrder, type DeckOrder } from '../lib/deck-order'
+import { DEFAULT_LINK_OUTPUT, sanitizeLinkOutput } from '../lib/link-output-config'
+import { DEFAULT_MA2_OUTPUT, parseMa2Password, sanitizeMa2Output } from '../lib/ma2-output-config'
 import {
   DEFAULT_TEMPO_OUTPUT_ENABLED,
   omitLegacyTempoSettings,
@@ -19,7 +21,13 @@ import {
   parseWaveformPlayheadPosition,
   type WaveformPlayheadPosition
 } from '../lib/waveform-playhead'
-import type { FrameRate, OscMessageConfig, OscTarget } from '../model'
+import type {
+  FrameRate,
+  LinkOutputConfig,
+  Ma2OutputConfig,
+  OscMessageConfig,
+  OscTarget
+} from '../model'
 
 /** Bounds of the sliders in the settings panel. */
 export const UI_SCALE_RANGE = { min: 0.8, max: 1.6, step: 0.05 } as const
@@ -244,6 +252,13 @@ export interface Settings {
   tempoOutputTargets: OscTarget[]
   /** The OSC messages to send, each routed to the targets it checks. */
   tempoOutputMessages: OscMessageConfig[]
+  /** The Ableton Link output. */
+  linkOutput: LinkOutputConfig
+  /** The grandMA2 output, without its password. */
+  ma2Output: Ma2OutputConfig
+  /** Password of the grandMA2 user, kept like any other setting. Must never be
+   *  logged, nor reach the remote view. */
+  ma2Password: string
   /** Whether the remote web view server is turned on. */
   remoteEnabled: boolean
   /** Port the remote server listens on. */
@@ -330,6 +345,9 @@ export const DEFAULT_SETTINGS: Settings = {
   tempoOutputEnabled: DEFAULT_TEMPO_OUTPUT_ENABLED,
   tempoOutputTargets: [],
   tempoOutputMessages: [],
+  linkOutput: DEFAULT_LINK_OUTPUT,
+  ma2Output: DEFAULT_MA2_OUTPUT,
+  ma2Password: '',
   remoteEnabled: false,
   remotePort: REMOTE_DEFAULT_PORT,
   remoteInterface: NO_NETWORK_INTERFACE,
@@ -389,7 +407,10 @@ export function mergePersistedSettings<T extends Settings>(persisted: unknown, c
     deckOrder: sanitizeDeckOrder(stored.deckOrder),
     tempoOutputEnabled: parseTempoOutputEnabled(stored.tempoOutputEnabled),
     tempoOutputTargets: sanitizeOscTargets(stored.tempoOutputTargets),
-    tempoOutputMessages: sanitizeOscMessages(stored.tempoOutputMessages)
+    tempoOutputMessages: sanitizeOscMessages(stored.tempoOutputMessages),
+    linkOutput: sanitizeLinkOutput(stored.linkOutput),
+    ma2Output: sanitizeMa2Output(stored.ma2Output),
+    ma2Password: parseMa2Password(stored.ma2Password)
   }
 }
 
@@ -419,6 +440,9 @@ function pickSettings(state: Settings): Settings {
     tempoOutputEnabled,
     tempoOutputTargets,
     tempoOutputMessages,
+    linkOutput,
+    ma2Output,
+    ma2Password,
     remoteEnabled,
     remotePort,
     remoteInterface,
@@ -471,6 +495,9 @@ function pickSettings(state: Settings): Settings {
     tempoOutputEnabled,
     tempoOutputTargets,
     tempoOutputMessages,
+    linkOutput,
+    ma2Output,
+    ma2Password,
     remoteEnabled,
     remotePort,
     remoteInterface,

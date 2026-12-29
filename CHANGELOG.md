@@ -13,6 +13,18 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 
 ## [Unreleased]
 
+### Added
+
+- **BPM output** — a new Settings tab sends the decks' BPM to lighting and video
+  software, from the tempo master or from a deck you pick. Three outputs, each off by
+  default and independent of the others:
+  - **OSC** — the BPM, the beats and the bar start, or messages of your own, to as many
+    receivers as you need.
+  - **Ableton Link** — Decktector leads the tempo and the bar of the Link apps on the
+    network. Nothing to set up beyond switching it on.
+  - **grandMA2** — sets Speed Masters 3.1 to 3.16 over Telnet. Telnet sends the password
+    unencrypted, so use a dedicated grandMA2 user.
+
 ## [1.6.0] - 2026-11-15
 
 Your own logo in the header, rekordbox's phrases as the track structure and pop-out

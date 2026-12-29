@@ -237,6 +237,12 @@ export function parseTempoSource(raw: unknown): TempoSource | null {
   return null
 }
 
+/** Same as {@link parseTempoSource}, but also `null` for a deck the pickers do not offer. */
+export function parseSelectableSource(raw: unknown): TempoSource | null {
+  const source = parseTempoSource(raw)
+  return source?.type === 'deck' && !DECK_SOURCE_IDS.includes(source.deckId) ? null : source
+}
+
 function parseCustomValue(raw: unknown): CustomValue | null {
   if (!isRecord(raw)) return null
   switch (raw.type) {

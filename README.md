@@ -18,6 +18,8 @@ Around the decks:
 - **Clock and lineup** — the night's sets, with a progress bar and per-artist notes
 - **Timecode output** — Art-Net TC, MIDI Time Code or LTC, following a chosen deck
   or the on-air one
+- **[BPM output](#bpm-output)** — the decks' tempo over OSC, Ableton Link or grandMA2
+  Telnet
 - **[Remote view](#remote-view)** — a read-only copy of the screen in any browser on
   the local network
 - **[Detachable panels](#detachable-panels)** — decks, clock, timecode or lineup in
@@ -260,6 +262,30 @@ Either has to be done again after installing each new version. Releases up to
 1.5.1 were not signed at all, which macOS reports as _"Decktector is damaged and
 can't be opened"_; only the `xattr` command gets past that one.
 
+## BPM output
+
+Settings → BPM output sends the decks' tempo to lighting and video software. Each
+output is **off by default**, works on its own, and follows either the tempo master or
+a deck you pick. When that deck stops, nothing more is sent: the receiver keeps the last
+BPM.
+
+- **OSC** — add the receivers as targets, then the messages each one gets: the BPM, the
+  beats, the bar start, or your own format.
+- **Ableton Link** — needs no setup beyond switching it on. Decktector leads: the Link
+  apps on the network follow its tempo and its bar, and it does not follow theirs. The
+  tab shows how many are connected.
+- **grandMA2** — sets Speed Masters 3.1 to 3.16 to the BPM, rounded to a whole number.
+  Enter the console's address, port (30000 by default), user and password, then pick a
+  deck for each Speed Master. On the console, turn on Setup → Console → Global Settings →
+  Telnet → Login Enabled. Decktector reconnects by itself.
+
+**Telnet is unencrypted**: others on the network may be able to read the grandMA2
+password. Use a dedicated grandMA2 user. The password is stored with the app's other settings, and is
+never sent to the remote view.
+
+If nothing arrives, check the firewall or network filter on both computers: it may have
+to allow Decktector.
+
 ## Remote view
 
 A second screen — a phone by the lighting desk, a laptop out front — can watch the
@@ -356,6 +382,7 @@ crates/
 ├── decktector-net/         # Network interface discovery
 ├── decktector-remote/      # Remote view: HTTP/WebSocket server, token, TLS, QR code
 ├── decktector-sim-control/ # Control server for the hand-driven simulated CDJs (dev only)
+├── decktector-tempo/       # BPM output: OSC, Ableton Link, grandMA2 Telnet
 ├── decktector-timecode/    # Timecode output: Art-Net TC, MTC, LTC
 └── sim-audio/              # Simulator fixtures built from audio files
 src-tauri/                  # App shell: windows, commands, engine → event bridge

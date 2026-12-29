@@ -1,52 +1,15 @@
 import type { BpmRefresh, MessageIssue, OscMessageConfig, OscTarget } from '../model'
 import {
-  DECK_SOURCE_IDS,
   MESSAGE_TYPE_LABELS,
   REFRESH_OPTIONS,
   messageControls,
-  optionValueToSource,
-  sourceToOptionValue,
   withRefresh,
   withSource,
   withTargetToggled
 } from '../lib/tempo-messages'
 import { TempoIssueList } from './TempoIssueList'
 import { TempoMessageFormat } from './TempoMessageFormat'
-
-interface TempoSourceSelectProps {
-  message: OscMessageConfig
-  connectedDeckIds: ReadonlySet<number>
-  onChange: (message: OscMessageConfig) => void
-}
-
-function TempoSourceSelect({
-  message,
-  connectedDeckIds,
-  onChange
-}: TempoSourceSelectProps): React.JSX.Element {
-  return (
-    <select
-      className="setting-text-input tempo-select"
-      aria-label="Source"
-      value={sourceToOptionValue(message.source)}
-      onChange={(event) => onChange(withSource(message, optionValueToSource(event.target.value)))}
-    >
-      <option value="master">Master</option>
-      {DECK_SOURCE_IDS.map((deckId) => {
-        const connected = connectedDeckIds.has(deckId)
-        return (
-          <option
-            key={deckId}
-            value={sourceToOptionValue({ type: 'deck', deckId })}
-            className={connected ? undefined : 'tempo-option-offline'}
-          >
-            {connected ? `Deck ${deckId}` : `Deck ${deckId} — not connected`}
-          </option>
-        )
-      })}
-    </select>
-  )
-}
+import { TempoSourceSelect } from './TempoSourceSelect'
 
 interface TempoTargetChipsProps {
   message: OscMessageConfig
@@ -123,9 +86,10 @@ export function TempoMessageRow({
         />
         <span className="tempo-message-type">{typeLabel}</span>
         <TempoSourceSelect
-          message={message}
+          label="Source"
+          source={message.source}
           connectedDeckIds={connectedDeckIds}
-          onChange={onChange}
+          onChange={(source) => onChange(withSource(message, source))}
         />
         <input
           type="text"

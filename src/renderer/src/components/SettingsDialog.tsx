@@ -24,6 +24,8 @@ import { DECK_VIEW_TOGGLE_GROUPS } from './deck-view-toggle-rows'
 import { DeckLabelsEditor } from './DeckLabelsEditor'
 import { DevicesPanel } from './DevicesPanel'
 import { LineupEditor } from './LineupEditor'
+import { LinkOutputSection } from './LinkOutputSection'
+import { Ma2OutputSection } from './Ma2OutputSection'
 import { OnAirSourceSetting } from './OnAirSourceSetting'
 import { ResetSettingsSetting } from './ResetSettingsSetting'
 import { ChoiceRow, SliderRow, TextRow, ToggleRow } from './SettingControls'
@@ -444,7 +446,13 @@ export function SettingsDialog({
             </section>
           )}
 
-          {IS_TAURI && activeTab === 'BPM output' && <TempoOutputSection />}
+          {IS_TAURI && activeTab === 'BPM output' && (
+            <>
+              <TempoOutputSection />
+              <LinkOutputSection />
+              <Ma2OutputSection />
+            </>
+          )}
 
           {IS_TAURI && activeTab === 'Remote view' && (
             <section className="settings-section">

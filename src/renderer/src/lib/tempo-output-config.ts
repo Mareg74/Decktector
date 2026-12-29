@@ -61,8 +61,8 @@ function parseMessage(raw: unknown): OscMessageConfig | null {
   }
 }
 
-/** Keeps the first entry of each id: ids are what messages and issues refer to. */
-function uniqueById<T extends { id: string }>(entries: readonly T[]): T[] {
+/** Keeps the first entry of each id: ids are what messages, issues and statuses refer to. */
+export function uniqueById<T extends { id: string }>(entries: readonly T[]): T[] {
   const seen = new Set<string>()
   return entries.filter((entry) => {
     if (seen.has(entry.id)) return false

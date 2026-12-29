@@ -3538,7 +3538,7 @@ html[data-transparent='on'] .panel-chrome-bar {
   }
 }
 
-/* ---------- Tempo output (OSC) settings ---------- */
+/* ---------- Tempo output settings (OSC, Ableton Link, grandMA2) ---------- */
 
 .tempo-card {
   margin-top: 10px;
@@ -3614,6 +3614,14 @@ html[data-transparent='on'] .panel-chrome-bar {
 
 .tempo-option-offline {
   color: var(--text-faint);
+}
+
+.tempo-route-arrow {
+  color: var(--text-faint);
+}
+
+.tempo-route-bpm {
+  margin-left: auto;
 }
 
 .tempo-address {
