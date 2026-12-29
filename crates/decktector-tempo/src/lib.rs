@@ -13,14 +13,19 @@
 //! Beats go out as the decks report them, one packet per beat, not at the
 //! ~5 Hz rate of the deck status.
 //!
+//! A second, independent output ([`Ma2OutputService`]) sets the Speed Masters
+//! of a grandMA2 desk over telnet, from the same decks. Trouble with one
+//! output never touches the other.
+//!
 //! The renderer never talks to this crate directly — the Tauri app shell
-//! wraps [`TempoOutputService`] in commands and forwards
-//! [`TempoOutputStatus`] events, the same bridge shape as the timecode layer.
+//! wraps the services in commands and forwards their status events, the same
+//! bridge shape as the timecode layer.
 //!
 //! [`Engine`]: decktector_core::Engine
 
 pub mod config;
 mod feed;
+mod ma2;
 pub mod osc;
 mod output;
 pub mod plan;
@@ -34,6 +39,10 @@ pub mod value;
 pub use config::{
     BpmRefresh, CustomValue, MessageKind, OscMessageConfig, OscTarget, TempoOutputConfig,
     TempoSource, Trigger, MAX_BPM_DECIMALS, MAX_DECK_ID,
+};
+pub use ma2::{
+    CredentialProblem, Ma2OutputConfig, Ma2OutputService, Ma2OutputStatus, Ma2RouteStatus,
+    Ma2State, Password, SpeedMasterRoute, DEFAULT_PORT as MA2_DEFAULT_PORT,
 };
 pub use service::{TempoOutputService, FULL_REFRESH_PERIOD};
 pub use status::{MessageIssue, TargetIssue, TempoOutputStatus};

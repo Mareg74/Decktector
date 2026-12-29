@@ -14,7 +14,7 @@ use crate::validation::ValidTempoConfig;
 
 /// How many status changes a lagging subscriber may miss before it has to
 /// re-hydrate from [`TempoOutputService::status`].
-const STATUS_BUFFER: usize = 16;
+pub(crate) const STATUS_BUFFER: usize = 16;
 
 /// How often BPM messages that ask for it are re-sent unchanged, so a
 /// receiver started mid-set (or one that dropped a UDP packet) catches up
@@ -124,7 +124,7 @@ impl TempoOutputService {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

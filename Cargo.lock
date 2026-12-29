@@ -1156,9 +1156,11 @@ dependencies = [
  "decktector-core",
  "serde",
  "serde_json",
+ "socket2",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "ts-rs",
 ]
 

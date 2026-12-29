@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Tempo and phase output (OSC over UDP) driven by the decks' BPM and beat position"
+description = "Tempo and phase output (OSC over UDP, grandMA2 over telnet) driven by the decks' BPM and beat position"
 
 [dependencies]
 decktector-core = { workspace = true }
 serde = { workspace = true }
+socket2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -18,3 +19,4 @@ ts-rs = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
+tracing-subscriber = "0.3"
