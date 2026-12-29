@@ -59,6 +59,10 @@ To build from source:
   Windows (preinstalled on Windows 11), WebKitGTK on Linux, WKWebView on macOS. No
   native Node modules are involved anymore, so there is nothing to rebuild per
   architecture.
+- [CMake](https://cmake.org) and libclang, which compile Ableton Link. On macOS,
+  `brew install cmake`; libclang comes with the Xcode command line tools. On
+  Windows, install CMake and [LLVM](https://releases.llvm.org). On Debian and
+  Ubuntu, `apt install cmake clang libclang-dev`.
 
 ## Metadata on a full four-player network
 

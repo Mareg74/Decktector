@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use decktector_core::model::{DeckId, DeckState, PlayState};
+use decktector_core::model::{DeckId, DeckState, NetworkState, PlayState};
 use decktector_core::{DeckBeat, EngineEvent, EngineHandle};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -28,11 +28,9 @@ pub(crate) enum FeedUpdate {
     /// Some deck's state changed, or a deck left.
     Decks,
     /// A deck reached a beat.
-    // Only the Ableton Link output needs the beat itself, to align on
-    // `DeckBeat::at`; OSC re-reads `TempoFeed::reading`. Drop the `allow`
-    // once Link reads it.
-    #[allow(dead_code)]
     Beat(DeckBeat),
+    /// The engine started, stopped or changed its network state.
+    Engine,
 }
 
 /// One output's view of the decks. Each output owns its own, so a slow one
@@ -41,6 +39,7 @@ pub(crate) struct TempoFeed {
     decks: BTreeMap<DeckId, DeckState>,
     /// The last beat each deck reported, forgotten when the deck stops.
     beats: BTreeMap<DeckId, DeckBeat>,
+    network_state: NetworkState,
     events_rx: broadcast::Receiver<EngineEvent>,
     beats_rx: broadcast::Receiver<DeckBeat>,
 }
@@ -54,6 +53,7 @@ impl TempoFeed {
         let mut feed = Self {
             decks: BTreeMap::new(),
             beats: BTreeMap::new(),
+            network_state: NetworkState::default(),
             events_rx,
             beats_rx,
         };
@@ -87,6 +87,10 @@ impl TempoFeed {
                     Ok(EngineEvent::DeviceDisconnected(device)) => {
                         self.decks.remove(&device.deck_id);
                     }
+                    Ok(EngineEvent::NetworkState(state)) => {
+                        self.network_state = state;
+                        return Some(FeedUpdate::Engine);
+                    }
                     Ok(_) => continue,
                     Err(RecvError::Lagged(_)) => self.reload(handle),
                     Err(RecvError::Closed) => return None,
@@ -111,6 +115,12 @@ impl TempoFeed {
         read_tempo(&decks)
     }
 
+    /// Whether the engine runs. Stopping it does not end the feed: the
+    /// engine can be started again.
+    pub fn engine_running(&self) -> bool {
+        self.network_state != NetworkState::Offline
+    }
+
     fn fresh_beat(&self, deck_id: DeckId) -> Option<u8> {
         self.beats
             .get(&deck_id)
@@ -119,8 +129,9 @@ impl TempoFeed {
     }
 
     fn reload(&mut self, handle: &EngineHandle) {
-        self.decks = handle
-            .snapshot()
+        let snapshot = handle.snapshot();
+        self.network_state = snapshot.network_state;
+        self.decks = snapshot
             .decks
             .into_iter()
             .map(|deck| (deck.deck_id, deck))
@@ -320,6 +331,22 @@ mod tests {
         drain(&mut feed, &handle).await;
 
         assert_eq!(beat_of(&feed, 1), None);
+    }
+
+    #[tokio::test]
+    async fn the_feed_knows_whether_the_engine_runs() {
+        let handle = EngineHandle::new();
+        let mut feed = TempoFeed::new(&handle);
+        assert!(!feed.engine_running());
+
+        handle.set_network_state(NetworkState::Searching);
+        assert_eq!(drain(&mut feed, &handle).await, [FeedUpdate::Engine]);
+        assert!(feed.engine_running());
+        assert!(TempoFeed::new(&handle).engine_running());
+
+        handle.set_network_state(NetworkState::Offline);
+        drain(&mut feed, &handle).await;
+        assert!(!feed.engine_running());
     }
 
     #[tokio::test]
