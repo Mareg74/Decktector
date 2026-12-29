@@ -3,11 +3,11 @@
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use decktector_core::model::{DeckId, DeckState, PlayState};
-use decktector_core::{Engine, EngineHandle};
+use decktector_core::{DeckBeat, Engine, EngineHandle};
 use decktector_tempo::{
     BpmRefresh, CustomValue, MessageKind, OscMessageConfig, OscTarget, TempoOutputConfig,
     TempoOutputService, TempoOutputStatus, TempoSource, Trigger, FULL_REFRESH_PERIOD,
@@ -235,6 +235,14 @@ impl Rig {
         self.engine.handle.update_deck_state(deck);
     }
 
+    fn report_beat(&self, deck_id: DeckId, beat_in_measure: u8) {
+        self.engine.handle.report_beat(DeckBeat {
+            deck_id,
+            beat_in_measure,
+            at: Instant::now(),
+        });
+    }
+
     async fn wait_for_status(
         &self,
         mut predicate: impl FnMut(&TempoOutputStatus) -> bool,
@@ -408,6 +416,51 @@ async fn each_beat_sends_every_beat() {
             [Arg::Int(i32::from(beat))]
         );
     }
+}
+
+#[tokio::test]
+async fn beat_packet_sends_without_waiting_for_a_status() {
+    let (rig, receiver) = Rig::with_one_receiver(vec![("/beat", MessageKind::EachBeat)]).await;
+    tokio::task::yield_now().await;
+    rig.update_deck(deck(1, true, 120.0, Some(1)));
+    assert_eq!(receiver.wait_for("/beat").await, [Arg::Int(1)]);
+
+    rig.report_beat(1, 2);
+
+    assert_eq!(receiver.wait_for("/beat").await, [Arg::Int(2)]);
+}
+
+#[tokio::test]
+async fn a_stale_status_does_not_repeat_a_beat() {
+    let (rig, receiver) = Rig::with_one_receiver(vec![("/beat", MessageKind::EachBeat)]).await;
+    tokio::task::yield_now().await;
+    rig.update_deck(deck(1, true, 120.0, Some(1)));
+    receiver.wait_for("/beat").await;
+    rig.report_beat(1, 2);
+    receiver.wait_for("/beat").await;
+
+    // A status from just before the beat, then the one that catches up.
+    rig.update_deck(deck(1, true, 120.0, Some(1)));
+    receiver.assert_quiet().await;
+    rig.update_deck(deck(1, true, 120.0, Some(2)));
+    receiver.assert_quiet().await;
+}
+
+#[tokio::test]
+async fn a_new_master_on_the_same_beat_does_not_repeat_it() {
+    let (rig, receiver) = Rig::with_one_receiver(vec![("/beat", MessageKind::EachBeat)]).await;
+    tokio::task::yield_now().await;
+    rig.update_deck(deck(1, true, 120.0, Some(2)));
+    receiver.wait_for("/beat").await;
+    rig.report_beat(1, 3);
+    receiver.wait_for("/beat").await;
+
+    // Deck 2 reached beat 3 as well; its status is one beat behind.
+    rig.report_beat(2, 3);
+    rig.update_deck(deck(2, true, 120.0, Some(2)));
+    rig.update_deck(deck(1, false, 120.0, Some(3)));
+
+    receiver.assert_quiet().await;
 }
 
 #[tokio::test]

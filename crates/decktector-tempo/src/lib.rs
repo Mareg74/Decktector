@@ -10,8 +10,8 @@
 //! A message whose source has no value — no master, unknown BPM, deck
 //! absent or not playing — sends nothing: receivers keep their last value.
 //!
-//! Phase resolution is bounded by the ~5 Hz deck status rate: a beat message
-//! can lag the real beat by up to ~200 ms. That is a known V1 limit.
+//! Beats go out as the decks report them, one packet per beat, not at the
+//! ~5 Hz rate of the deck status.
 //!
 //! The renderer never talks to this crate directly — the Tauri app shell
 //! wraps [`TempoOutputService`] in commands and forwards
@@ -20,6 +20,7 @@
 //! [`Engine`]: decktector_core::Engine
 
 pub mod config;
+mod feed;
 pub mod osc;
 mod output;
 pub mod plan;

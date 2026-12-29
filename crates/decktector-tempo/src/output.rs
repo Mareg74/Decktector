@@ -1,5 +1,5 @@
-//! The run loop's state: last-known decks, the lazily opened UDP socket,
-//! what each message last did and which targets failed.
+//! The run loop's state: the lazily opened UDP socket, what each message
+//! last did and which targets failed.
 //!
 //! No scheduling lives here — [`crate::service`] decides *when* to call
 //! [`Output::update`]; [`crate::plan`] decides *what* goes out; this puts it
@@ -8,11 +8,10 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-use decktector_core::model::{DeckId, DeckState};
 use tokio::net::UdpSocket;
 
 use crate::plan::{PlanState, PlannedPacket};
-use crate::reading::read_tempo;
+use crate::reading::TempoReading;
 use crate::status::{TargetIssue, TempoOutputStatus};
 use crate::validation::ValidTempoConfig;
 
@@ -22,7 +21,6 @@ type Outcomes = BTreeMap<String, Option<String>>;
 
 #[derive(Default)]
 pub(crate) struct Output {
-    decks: BTreeMap<DeckId, DeckState>,
     /// Opened on the first packet, dropped when the output is switched off.
     socket: Option<UdpSocket>,
     plan: PlanState,
@@ -32,37 +30,24 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    pub(crate) fn track(&mut self, deck: DeckState) {
-        self.decks.insert(deck.deck_id, deck);
-    }
-
-    pub(crate) fn forget(&mut self, deck_id: DeckId) {
-        self.decks.remove(&deck_id);
-    }
-
-    /// Replaces every known deck, e.g. from a snapshot after missed events.
-    pub(crate) fn replace_decks(&mut self, decks: impl IntoIterator<Item = DeckState>) {
-        self.decks = decks.into_iter().map(|deck| (deck.deck_id, deck)).collect();
-    }
-
     /// Starts over for a new `config`: BPM messages will be sent again,
     /// beats already on air will not. Forgets past send errors, and closes
     /// the socket while the config is inactive.
-    pub(crate) fn apply_config(&mut self, config: &ValidTempoConfig) {
-        let reading = read_tempo(self.decks.values());
-        self.plan.restart(&config.messages, &reading);
+    pub(crate) fn apply_config(&mut self, config: &ValidTempoConfig, reading: &TempoReading) {
+        self.plan.restart(&config.messages, reading);
         self.send_errors.clear();
         if !config.is_active() {
             self.socket = None;
         }
     }
 
-    /// Sends what `config` calls for now and reports the resulting status.
-    /// Sends nothing while `config` is inactive. `refresh_due` is the
-    /// once-a-second tick.
+    /// Sends what `config` calls for given `reading` and reports the
+    /// resulting status. Sends nothing while `config` is inactive.
+    /// `refresh_due` is the once-a-second tick.
     pub(crate) async fn update(
         &mut self,
         config: &ValidTempoConfig,
+        reading: &TempoReading,
         refresh_due: bool,
     ) -> TempoOutputStatus {
         let mut status = TempoOutputStatus {
@@ -75,8 +60,7 @@ impl Output {
             return status;
         }
 
-        let reading = read_tempo(self.decks.values());
-        let packets = self.plan.plan(&config.messages, &reading, refresh_due);
+        let packets = self.plan.plan(&config.messages, reading, refresh_due);
         if !packets.is_empty() {
             let outcomes = self.send_all(&packets).await;
             self.record_outcomes(outcomes);

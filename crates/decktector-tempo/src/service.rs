@@ -3,11 +3,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use decktector_core::{Engine, EngineEvent};
-use tokio::sync::broadcast::error::RecvError;
+use decktector_core::Engine;
 use tokio::sync::{broadcast, watch};
 
 use crate::config::TempoOutputConfig;
+use crate::feed::TempoFeed;
 use crate::output::Output;
 use crate::status::TempoOutputStatus;
 use crate::validation::ValidTempoConfig;
@@ -69,7 +69,7 @@ impl TempoOutputService {
         lock(&self.last_status).clone()
     }
 
-    /// Runs until the engine's event stream closes. Each deck status event,
+    /// Runs until the engine's event stream closes. Each deck status, beat,
     /// config change and [`FULL_REFRESH_PERIOD`] tick leads to one update:
     /// the messages whose trigger fired go out (and, on the tick, the BPM
     /// messages that ask for a refresh).
@@ -78,11 +78,10 @@ impl TempoOutputService {
     /// to open or send is reported in the status and retried, never fatal.
     pub async fn run(self: Arc<Self>) {
         let handle = self.engine.handle();
-        let mut events = handle.subscribe();
+        let mut feed = TempoFeed::new(handle);
         let mut config_rx = self.valid_config_tx.subscribe();
         let mut output = Output::default();
-        output.replace_decks(handle.snapshot().decks);
-        output.apply_config(&config_rx.borrow_and_update());
+        output.apply_config(&config_rx.borrow_and_update(), &feed.reading());
 
         let mut refresh = tokio::time::interval(FULL_REFRESH_PERIOD);
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -93,30 +92,20 @@ impl TempoOutputService {
                     if changed.is_err() {
                         break; // The service was dropped.
                     }
-                    output.apply_config(&config_rx.borrow_and_update());
+                    output.apply_config(&config_rx.borrow_and_update(), &feed.reading());
                     false
                 }
-                event = events.recv() => match event {
-                    Ok(EngineEvent::DeckState(deck)) => {
-                        output.track(deck);
-                        false
+                update = feed.next(handle) => {
+                    if update.is_none() {
+                        break; // The engine is gone.
                     }
-                    Ok(EngineEvent::DeviceDisconnected(device)) => {
-                        output.forget(device.deck_id);
-                        false
-                    }
-                    Ok(_) => continue,
-                    Err(RecvError::Lagged(_)) => {
-                        output.replace_decks(handle.snapshot().decks);
-                        false
-                    }
-                    Err(RecvError::Closed) => break,
-                },
+                    false
+                }
                 _ = refresh.tick() => true,
             };
 
             let config = config_rx.borrow().clone();
-            let status = output.update(&config, refresh_due).await;
+            let status = output.update(&config, &feed.reading(), refresh_due).await;
             self.publish_status(status);
         }
     }
