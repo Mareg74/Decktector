@@ -170,7 +170,7 @@ async fn an_echoed_login_never_leaks_the_password() {
 
     // Echoed and refused. Setting the password again skips the retry delay.
     service.set_password(password());
-    let _connection = echo_login(&console, "Login failed\r\n").await;
+    let _connection = echo_login(&console, "Error #43: LOGIN NEEDED\r\n").await;
     wait_for_state(&mut status_rx, &mut statuses, Ma2State::LoginRefused).await;
 
     let traces = String::from_utf8(traces.0.lock().unwrap().clone()).unwrap();

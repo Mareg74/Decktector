@@ -15,22 +15,28 @@ use socket2::{SockRef, TcpKeepalive};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
-use tokio::time::{sleep_until, timeout, Instant};
+use tokio::time::{sleep_until, timeout, timeout_at, Instant};
 
 use super::command::{login_line, round_bpm, speed_line};
 use super::config::{Password, ValidMa2Config};
 use super::link_timeout;
-use super::reply::{LoginOutcome, ReplyBuffer};
+use super::reply::{is_disabled, to_chars, LoginOutcome, ReplyBuffer};
 use super::service::{Ma2RouteStatus, Settings};
 use crate::feed::TempoFeed;
 use crate::reading::TempoReading;
 
 const READ_BUFFER: usize = 1024;
+const MAX_GREETING: usize = 16 * 1024;
+const CLOSED: &str = "the console closed the connection";
+const TELNET_DISABLED: &str = "Telnet is disabled on the console: \
+    set Setup → Console → Global Settings → Telnet to Login Enabled";
 
 /// How long each step may take. Only tests use anything but the default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Timings {
     pub connect: Duration,
+    /// How long the desk has to say something before the login is sent.
+    pub greeting: Duration,
     /// How long the desk has to answer the login before the BPM is sent
     /// without knowing.
     pub login_reply: Duration,
@@ -57,6 +63,7 @@ impl Default for Timings {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(5),
+            greeting: Duration::from_millis(500),
             login_reply: Duration::from_secs(2),
             late_reply: Duration::from_secs(10),
             write: Duration::from_secs(5),
@@ -191,13 +198,14 @@ async fn try_session(
     report: impl Fn(bool, Vec<Ma2RouteStatus>),
 ) -> Result<Infallible, SessionEnd> {
     let mut stream = connect(config.address, timings, inputs).await?;
+    check_greeting(&mut stream, timings, inputs).await?;
     let line = login_line(&config.user, password);
     send(&mut stream, line.as_bytes(), timings, inputs).await?;
 
     let login_sent = Instant::now();
     let reply_deadline = login_sent + timings.login_reply;
     let mut login = Login::Pending;
-    let mut reply = ReplyBuffer::default();
+    let mut reply = ReplyBuffer::new(&config.user);
     let mut buffer = [0u8; READ_BUFFER];
     // What each route last sent, in the order of `config.routes`.
     let mut sent = vec![None; config.routes.len()];
@@ -220,7 +228,7 @@ async fn try_session(
             read = stream.read(&mut buffer) => {
                 let length = read.map_err(|error| lost(&error))?;
                 if length == 0 {
-                    return Err(SessionEnd::Lost("the console closed the connection".to_string()));
+                    return Err(SessionEnd::Lost(CLOSED.to_string()));
                 }
                 // Once in, what the desk says is read only so that it does
                 // not pile up on its side.
@@ -256,6 +264,35 @@ async fn connect(
         .map_err(|error| SessionEnd::Lost(format!("could not connect to {address}: {error}")))?;
     configure(&stream, timings).map_err(|error| lost(&error))?;
     Ok(stream)
+}
+
+/// Lets the desk speak first. One with Telnet off says so and hangs up; a
+/// login sent meanwhile would make the OS drop that message.
+async fn check_greeting(
+    stream: &mut TcpStream,
+    timings: &Timings,
+    inputs: &mut Inputs<'_>,
+) -> Result<(), SessionEnd> {
+    let mut greeting = Vec::new();
+    let mut buffer = [0u8; READ_BUFFER];
+    let deadline = Instant::now() + timings.greeting;
+    while let Ok(read) = inputs
+        .wait(timeout_at(deadline, stream.read(&mut buffer)))
+        .await?
+    {
+        let length = read.map_err(|error| lost(&error))?;
+        greeting.extend_from_slice(&buffer[..length]);
+        if is_disabled(&to_chars(&greeting)) {
+            return Err(SessionEnd::Lost(TELNET_DISABLED.to_string()));
+        }
+        if length == 0 {
+            return Err(SessionEnd::Lost(CLOSED.to_string()));
+        }
+        if greeting.len() >= MAX_GREETING {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Sends the routes whose rounded BPM is not the one last sent. A route
@@ -370,6 +407,7 @@ mod tests {
             Timings::default(),
             Timings {
                 connect: Duration::from_secs(5),
+                greeting: Duration::from_millis(500),
                 login_reply: Duration::from_secs(2),
                 late_reply: Duration::from_secs(10),
                 write: Duration::from_secs(5),

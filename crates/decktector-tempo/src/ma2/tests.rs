@@ -49,6 +49,7 @@ impl Engine for FakeEngine {
 /// Retries at once, but waits for the login's answer as long as it takes.
 fn quick_retry() -> Timings {
     Timings {
+        greeting: Duration::from_millis(10),
         login_reply: NEVER,
         retry: Duration::from_millis(20),
         refused_retry: NEVER,
@@ -59,6 +60,7 @@ fn quick_retry() -> Timings {
 /// Soon gives up on the login's answer; never retries.
 fn impatient() -> Timings {
     Timings {
+        greeting: Duration::from_millis(10),
         login_reply: Duration::from_millis(50),
         retry: NEVER,
         refused_retry: NEVER,
@@ -272,7 +274,7 @@ async fn an_answer_cut_by_telnet_and_ansi_sequences_is_understood() {
         b"\x01\x1b[3",
         b"2mLogged",
         b" in\x1b[0m a",
-        b"s vj",
+        b"s User 'vj'",
     ] {
         connection.stream.write_all(part).await.unwrap();
         connection.stream.flush().await.unwrap();
@@ -467,7 +469,7 @@ async fn a_refused_login_is_reported_and_sends_no_bpm() {
 
     let mut connection = console.accept().await;
     connection.next_line().await;
-    connection.reply("Login failed\r\n").await;
+    connection.reply("Error #43: LOGIN NEEDED\r\n").await;
 
     connection.assert_closed().await;
     let status = rig.wait_for_state(Ma2State::LoginRefused).await;
@@ -486,7 +488,7 @@ async fn a_refused_login_is_tried_again_later() {
     let rig = Rig::start(config(console.address()), timings);
     let mut connection = console.accept().await;
     connection.next_line().await;
-    connection.reply("Login failed\r\n").await;
+    connection.reply("Error #43: LOGIN NEEDED\r\n").await;
 
     console.accept_login().await;
     rig.wait_for_state(Ma2State::Connected).await;
@@ -498,7 +500,7 @@ async fn a_new_password_is_tried_at_once() {
     let rig = Rig::start(config(console.address()), quick_retry());
     let mut connection = console.accept().await;
     connection.next_line().await;
-    connection.reply("Login failed\r\n").await;
+    connection.reply("Error #43: LOGIN NEEDED\r\n").await;
     rig.wait_for_state(Ma2State::LoginRefused).await;
 
     rig.service.set_password(password("other"));
@@ -535,6 +537,44 @@ async fn a_new_password_reconnects() {
     assert_eq!(connection.next_line().await, "Login \"vj\" \"other\"");
 }
 
+/// What a grandMA2 onPC says before anyone logged in.
+const GREETING: &str = "Logged in as User 'guest'\n\r\r [Channel]>Please login !\r\n";
+
+#[tokio::test]
+async fn being_let_in_as_guest_is_not_being_logged_in() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    rig.update_deck(playing(1, 128.0));
+    let mut connection = console.accept().await;
+    connection.reply(GREETING).await;
+    assert_eq!(connection.next_line().await, LOGIN);
+    connection.assert_quiet().await;
+    assert_eq!(rig.service.status().state, Ma2State::Connecting);
+
+    connection
+        .reply("Error : Login \"vj\" \"x\"\n\rError #72: COMMAND NOT EXECUTED\n\r")
+        .await;
+
+    rig.wait_for_state(Ma2State::LoginRefused).await;
+}
+
+#[tokio::test]
+async fn telnet_disabled_on_the_console_is_explained() {
+    let console = Console::start().await;
+    let timings = Timings {
+        greeting: PATIENCE,
+        ..impatient()
+    };
+    let rig = Rig::start(config(console.address()), timings);
+
+    let mut connection = console.accept().await;
+    connection.reply("\nRemote commandline disabled\n\r").await;
+    drop(connection);
+
+    let status = rig.wait_for_state(Ma2State::Disconnected).await;
+    assert!(status.message.unwrap().contains("Telnet is disabled"));
+}
+
 #[tokio::test]
 async fn an_unknown_reply_still_sends_and_reports_unconfirmed() {
     let console = Console::start().await;
@@ -553,7 +593,7 @@ async fn an_unknown_reply_still_sends_and_reports_unconfirmed() {
 #[tokio::test]
 async fn a_late_answer_still_counts() {
     for (reply, state) in [
-        ("Login failed\r\n", Ma2State::LoginRefused),
+        ("Error #43: LOGIN NEEDED\r\n", Ma2State::LoginRefused),
         ("Logged in as User 'vj'\r\n", Ma2State::Connected),
     ] {
         let console = Console::start().await;
@@ -582,7 +622,7 @@ async fn an_answer_that_comes_too_late_is_ignored() {
     rig.wait_for_state(Ma2State::LoginUnconfirmed).await;
     tokio::time::sleep(window).await;
 
-    connection.reply("Login failed\r\n").await;
+    connection.reply("Error #43: LOGIN NEEDED\r\n").await;
 
     // Still open, and still in use.
     connection.assert_quiet().await;

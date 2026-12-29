@@ -5,10 +5,10 @@
 //! `SpecialMaster 3.N At <whole BPM>` each time a route's rounded BPM
 //! changes. Telnet carries all of it, password included, in clear text.
 //!
-//! **To be validated on a real desk:** the login replies [`reply`] looks for
-//! are an assumption, not taken from a documented protocol. That is why an
-//! unknown reply does not stop the output: the BPM is sent all the same and
-//! the status says [`Ma2State::LoginUnconfirmed`].
+//! The login replies [`reply`] looks for are those of a grandMA2 onPC
+//! 3.9.61, not a documented protocol. That is why an unknown reply does not
+//! stop the output: the BPM is sent all the same and the status says
+//! [`Ma2State::LoginUnconfirmed`].
 
 mod command;
 mod config;
