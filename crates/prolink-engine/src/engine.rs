@@ -5,13 +5,14 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::Ipv4Addr;
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use decktector_core::model::{DeckId, DeviceInfo, NetworkState};
-use decktector_core::{Engine, EngineHandle};
-use prolink::beat::{BeatMessage, BeatWatcher};
+use decktector_core::{DeckBeat, Engine, EngineHandle};
+use prolink::beat::{BeatMessage, BeatPacket, BeatWatcher};
 use prolink::discovery::{conflicting_numbers, DeviceKind, DeviceWatcher, DiscoveredDevice};
 use prolink::presence::Presence;
 use prolink::status::{DeviceStatus, StatusWatcher};
@@ -27,6 +28,10 @@ use crate::supervise::{supervise, TASK_RESTART_DELAY};
 /// Decktector's device name, as it appears in other Pro DJ Link tools'
 /// device lists once presence has claimed a number.
 const DEVICE_NAME: &str = "decktector";
+
+/// Device numbers whose beats are deck beats. Mixers send beat packets too.
+const DECK_NUMBERS: RangeInclusive<u8> = 1..=6;
+const BEATS_IN_BAR: RangeInclusive<u8> = 1..=4;
 
 /// Real Pro DJ Link backend. Shares its [`DeviceWatcher`] with the
 /// diagnostics device panel (`src-tauri/src/devices.rs`) rather than owning
@@ -359,14 +364,16 @@ async fn run_reporting(
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-            message = beat_rx.recv() => {
-                match message {
-                    Ok(BeatMessage::PrecisePosition(update)) => {
-                        position.record_precise_position(update.device_number, update.position_ms, now_ms());
-                    }
-                    Ok(BeatMessage::Beat(beat)) => {
-                        position.record_beat(beat.device_number, now_ms());
-                    }
+            received = beat_rx.recv() => {
+                match received {
+                    Ok(received) => match received.message {
+                        BeatMessage::PrecisePosition(update) => {
+                            position.record_precise_position(update.device_number, update.position_ms, now_ms());
+                        }
+                        BeatMessage::Beat(beat) => {
+                            handle_beat(&handle, &mut position, beat, received.received_at);
+                        }
+                    },
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -380,6 +387,24 @@ async fn run_reporting(
         .take()
     {
         task.abort();
+    }
+}
+
+/// Feeds a beat packet to the playhead estimate and, when it comes from a
+/// deck, to the handle's beat subscribers.
+fn handle_beat(
+    handle: &EngineHandle,
+    position: &mut PositionTracker,
+    beat: BeatPacket,
+    received_at: Instant,
+) {
+    position.record_beat(beat.device_number, now_ms());
+    if DECK_NUMBERS.contains(&beat.device_number) && BEATS_IN_BAR.contains(&beat.beat_in_bar) {
+        handle.report_beat(DeckBeat {
+            deck_id: beat.device_number,
+            beat_in_measure: beat.beat_in_bar,
+            at: received_at,
+        });
     }
 }
 
@@ -778,6 +803,57 @@ mod tests {
 
         assert!(!known_tracks.contains_key(&2));
         assert!(!fetch_cooldown.contains_key(&2));
+    }
+
+    fn beat_from(device_number: u8, beat_in_bar: u8) -> BeatPacket {
+        BeatPacket {
+            device_number,
+            pitch_percent: 0.0,
+            bpm: Some(128.0),
+            beat_in_bar,
+        }
+    }
+
+    #[test]
+    fn a_player_beat_is_reported_with_its_reception_time() {
+        let handle = EngineHandle::new();
+        let mut beats = handle.subscribe_beats();
+        let received_at = Instant::now();
+
+        handle_beat(
+            &handle,
+            &mut PositionTracker::new(),
+            beat_from(6, 3),
+            received_at,
+        );
+
+        assert_eq!(
+            beats.try_recv(),
+            Ok(DeckBeat {
+                deck_id: 6,
+                beat_in_measure: 3,
+                at: received_at,
+            })
+        );
+    }
+
+    #[test]
+    fn a_beat_that_is_no_deck_beat_is_not_reported() {
+        let handle = EngineHandle::new();
+        let mut beats = handle.subscribe_beats();
+
+        // Mixers send beats too, and a malformed packet can hold any beat.
+        for beat in [
+            beat_from(33, 1),
+            beat_from(7, 1),
+            beat_from(0, 1),
+            beat_from(1, 0),
+            beat_from(1, 5),
+        ] {
+            handle_beat(&handle, &mut PositionTracker::new(), beat, Instant::now());
+        }
+
+        assert_eq!(beats.try_recv(), Err(broadcast::error::TryRecvError::Empty));
     }
 
     fn status_of(deck: u8, source_device: u8, track_id: u32) -> DeviceStatus {

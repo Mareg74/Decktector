@@ -5,8 +5,15 @@
 //! playhead in?". [`BeatMap`] gives it, from the recorded grid where the
 //! track has one and from a metronome built on the track's BPM where it does
 //! not, or where the playhead is outside the grid.
+//!
+//! [`BeatReporter`] then turns the beats a deck goes through into the
+//! engine's beat reports.
 
-use crate::model::{BeatGridBeat, TrackInfo};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use crate::engine::{DeckBeat, EngineHandle};
+use crate::model::{BeatGridBeat, DeckId, DeckState, TrackInfo};
 
 pub(super) const BEATS_PER_BAR: u8 = 4;
 
@@ -109,9 +116,56 @@ impl<'track> BeatMap<'track> {
     }
 }
 
+/// Reports each beat the playing decks reach, once.
+///
+/// A simulation only looks at its decks once per tick, so a beat is noticed
+/// late; it is dated back to when the playhead actually passed its start.
+#[derive(Default)]
+pub(super) struct BeatReporter {
+    /// Where the last reported beat of each playing deck starts in its track.
+    reported: HashMap<DeckId, f64>,
+}
+
+impl BeatReporter {
+    /// Reports the beat `deck` is in unless it already was. `beat_start_ms`
+    /// is where that beat starts in the track, and `now` the instant at which
+    /// the deck stood at its `playhead_ms`.
+    pub fn report(
+        &mut self,
+        handle: &EngineHandle,
+        deck: &DeckState,
+        beat_start_ms: Option<f64>,
+        now: Instant,
+    ) {
+        // `beat_in_measure` is only there while the deck plays.
+        let (Some(beat_in_measure), Some(start_ms), Some(playhead_ms)) =
+            (deck.beat_in_measure, beat_start_ms, deck.playhead_ms)
+        else {
+            self.reported.remove(&deck.deck_id);
+            return;
+        };
+        if self.reported.insert(deck.deck_id, start_ms) == Some(start_ms) {
+            return;
+        }
+
+        let rate = 1.0 + deck.pitch / 100.0;
+        // A deck slowed to a standstill gives no usable duration.
+        let since_beat = Duration::try_from_secs_f64((playhead_ms - start_ms) / rate / 1000.0)
+            .unwrap_or_default();
+        handle.report_beat(DeckBeat {
+            deck_id: deck.deck_id,
+            beat_in_measure,
+            at: now.checked_sub(since_beat).unwrap_or(now),
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use tokio::sync::broadcast;
+
     use super::*;
+    use crate::model::PlayState;
     use crate::sim::test_support::{track_with_grid, track_without_grid};
 
     #[test]
@@ -159,6 +213,99 @@ mod tests {
         track.bpm = None;
 
         assert_eq!(BeatMap::of(&track).beat_at(1_000.0), None);
+    }
+
+    /// A deck of a 120 BPM track (500 ms a beat), `position_ms` into it.
+    fn deck_at(position_ms: f64, play_state: PlayState, pitch: f64) -> DeckState {
+        let playing = play_state == PlayState::Playing;
+        DeckState {
+            deck_id: 1,
+            play_state,
+            is_master: true,
+            is_synced: false,
+            is_on_air: true,
+            pitch,
+            track_bpm: Some(120.0),
+            effective_bpm: Some(120.0 * (1.0 + pitch / 100.0)),
+            beat_in_measure: playing.then_some((position_ms / 500.0) as u8 % BEATS_PER_BAR + 1),
+            track_id: Some(1),
+            playhead_ms: Some(position_ms),
+            reported_at: 0.0,
+            active_loop: None,
+        }
+    }
+
+    struct Reports {
+        reporter: BeatReporter,
+        handle: EngineHandle,
+        beats: broadcast::Receiver<DeckBeat>,
+        now: Instant,
+    }
+
+    impl Reports {
+        fn new() -> Self {
+            let handle = EngineHandle::new();
+            Self {
+                reporter: BeatReporter::default(),
+                beats: handle.subscribe_beats(),
+                handle,
+                now: Instant::now(),
+            }
+        }
+
+        /// What gets reported once `deck` is seen: the beat, and how long
+        /// ago it began.
+        fn see(&mut self, deck: &DeckState) -> Option<(u8, Duration)> {
+            let beat_start_ms = deck.playhead_ms.map(|ms| (ms / 500.0).floor() * 500.0);
+            self.reporter
+                .report(&self.handle, deck, beat_start_ms, self.now);
+            let beat = self.beats.try_recv().ok()?;
+            Some((beat.beat_in_measure, self.now - beat.at))
+        }
+    }
+
+    #[test]
+    fn a_beat_is_reported_once_backdated_to_when_it_began() {
+        let mut reports = Reports::new();
+
+        assert_eq!(
+            reports.see(&deck_at(620.0, PlayState::Playing, 0.0)),
+            Some((2, Duration::from_millis(120)))
+        );
+        assert_eq!(reports.see(&deck_at(820.0, PlayState::Playing, 0.0)), None);
+        assert_eq!(
+            reports.see(&deck_at(1_020.0, PlayState::Playing, 0.0)),
+            Some((3, Duration::from_millis(20)))
+        );
+    }
+
+    #[test]
+    fn a_pitched_deck_covers_a_beat_in_less_time() {
+        let mut reports = Reports::new();
+
+        assert_eq!(
+            reports.see(&deck_at(650.0, PlayState::Playing, 50.0)),
+            Some((2, Duration::from_millis(100)))
+        );
+    }
+
+    #[test]
+    fn a_stopped_deck_reports_no_beat() {
+        let mut reports = Reports::new();
+
+        for state in [PlayState::Cued, PlayState::Paused, PlayState::Searching] {
+            assert_eq!(reports.see(&deck_at(620.0, state, 0.0)), None);
+        }
+    }
+
+    #[test]
+    fn a_deck_at_a_standstill_does_not_break_the_report() {
+        let mut reports = Reports::new();
+
+        assert_eq!(
+            reports.see(&deck_at(620.0, PlayState::Playing, -100.0)),
+            Some((2, Duration::ZERO))
+        );
     }
 
     #[test]
