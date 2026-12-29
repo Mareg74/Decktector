@@ -1,4 +1,6 @@
-import { useId, useState } from 'react'
+import { useId } from 'react'
+
+import { DraftInput } from './DraftInput'
 
 interface ToggleRowProps {
   label: string
@@ -130,13 +132,7 @@ export function DraftTextRow({
   error = null,
   onCommit
 }: DraftTextRowProps): React.JSX.Element {
-  const [draft, setDraft] = useState<string | null>(null)
   const errorId = useId()
-
-  const commit = (): void => {
-    if (draft !== null && draft !== value) onCommit(draft)
-    setDraft(null)
-  }
 
   return (
     <>
@@ -145,21 +141,17 @@ export function DraftTextRow({
           <span className="setting-label">{label}</span>
           <span className="setting-hint">{hint}</span>
         </span>
-        <input
+        <DraftInput
           type={type}
           className="setting-text-input"
-          value={draft ?? value}
+          value={value}
           placeholder={placeholder}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
           aria-invalid={error !== null}
           aria-describedby={error === null ? undefined : errorId}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commit()
-          }}
+          onCommit={onCommit}
         />
       </label>
       {error !== null && (

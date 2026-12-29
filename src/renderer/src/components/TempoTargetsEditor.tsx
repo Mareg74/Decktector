@@ -1,6 +1,6 @@
 import { withTypedPort } from '../lib/tempo-output-config'
 import type { OscTarget, TargetIssue } from '../model'
-import { TempoDraftNumberInput } from './TempoDraftNumberInput'
+import { DraftInput } from './DraftInput'
 import { TempoIssueList } from './TempoIssueList'
 
 interface TempoTargetRowProps {
@@ -33,20 +33,21 @@ function TempoTargetRow({
           value={target.name}
           onChange={(event) => onChange({ ...target, name: event.target.value })}
         />
-        <input
+        <DraftInput
           type="text"
           className="setting-text-input tempo-target-host"
           aria-label={`${target.name} IPv4 address`}
           placeholder="192.168.1.255"
           value={target.host}
-          onChange={(event) => onChange({ ...target, host: event.target.value })}
+          onCommit={(host) => onChange({ ...target, host })}
         />
-        <TempoDraftNumberInput
-          className="tempo-target-port"
-          label={`${target.name} port`}
+        <DraftInput
+          type="number"
+          className="setting-text-input tempo-target-port"
+          aria-label={`${target.name} port`}
           placeholder="8000"
-          value={target.port}
-          onCommit={(port) => onChange(withTypedPort(target, String(port)))}
+          value={String(target.port)}
+          onCommit={(port) => onChange(withTypedPort(target, port))}
         />
         <button
           type="button"

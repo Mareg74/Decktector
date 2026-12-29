@@ -2,9 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
+import { createTarget } from '../lib/tempo-output-config'
 import type { SpeedMasterRoute } from '../model'
 import { Ma2RoutesEditor } from './Ma2RoutesEditor'
 import { DraftTextRow } from './SettingControls'
+import { TempoTargetsEditor } from './TempoTargetsEditor'
 
 const routes: SpeedMasterRoute[] = [
   { id: 'a', source: { type: 'master' }, speedMaster: 1 },
@@ -60,5 +62,23 @@ describe('DraftTextRow', () => {
     expect(html).toContain('aria-invalid="true"')
     expect(html).toContain('role="alert"')
     expect(html).toContain('type="password"')
+  })
+})
+
+describe('TempoTargetsEditor', () => {
+  it('labels the fields of a target and shows its committed values', () => {
+    const html = renderToStaticMarkup(
+      createElement(TempoTargetsEditor, {
+        targets: [createTarget('t', [])],
+        issues: [],
+        onAdd: vi.fn(),
+        onChange: vi.fn(),
+        onRemove: vi.fn()
+      })
+    )
+    expect(html).toContain('aria-label="Target 1 IPv4 address"')
+    expect(html).toContain('value="127.0.0.1"')
+    expect(html).toContain('aria-label="Target 1 port"')
+    expect(html).toContain('value="8000"')
   })
 })
