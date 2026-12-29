@@ -15,6 +15,20 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 ts-rs = { workspace = true }
 
+# `src/ma2/link_timeout.rs`: how long sent data may go unacknowledged. Each
+# system has its own socket option for it, and socket2 only covers Linux's.
+[target.'cfg(target_os = "linux")'.dependencies]
+socket2 = { workspace = true, features = ["all"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+] }
+
 [dev-dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }

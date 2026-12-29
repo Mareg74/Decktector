@@ -19,6 +19,7 @@ use tokio::time::{sleep_until, timeout, Instant};
 
 use super::command::{login_line, round_bpm, speed_line};
 use super::config::{Password, ValidMa2Config};
+use super::link_timeout;
 use super::reply::{LoginOutcome, ReplyBuffer};
 use super::service::{Ma2RouteStatus, Settings};
 use crate::feed::TempoFeed;
@@ -43,6 +44,10 @@ pub(super) struct Timings {
     /// desk is still there, and how often it asks again.
     pub keepalive_idle: Duration,
     pub keepalive_interval: Duration,
+    /// How long commands may go unacknowledged before the desk is taken for
+    /// gone. Keepalive says nothing while some are, which in a set is most
+    /// of the time.
+    pub unacknowledged: Duration,
 }
 
 impl Default for Timings {
@@ -55,6 +60,7 @@ impl Default for Timings {
             refused_retry: Duration::from_secs(30),
             keepalive_idle: Duration::from_secs(5),
             keepalive_interval: Duration::from_secs(2),
+            unacknowledged: Duration::from_secs(10),
         }
     }
 }
@@ -282,6 +288,10 @@ fn configure(stream: &TcpStream, timings: &Timings) -> io::Result<()> {
         .with_time(timings.keepalive_idle)
         .with_interval(timings.keepalive_interval);
     SockRef::from(stream).set_tcp_keepalive(&keepalive)?;
+    if let Err(error) = link_timeout::set(stream, timings.unacknowledged) {
+        // The output works without it; a dead link just takes longer to see.
+        tracing::warn!(%error, "could not set the unacknowledged data timeout");
+    }
     stream.set_nodelay(true)
 }
 
@@ -343,6 +353,7 @@ mod tests {
                 refused_retry: Duration::from_secs(30),
                 keepalive_idle: Duration::from_secs(5),
                 keepalive_interval: Duration::from_secs(2),
+                unacknowledged: Duration::from_secs(10),
             }
         );
     }
@@ -402,6 +413,8 @@ mod tests {
 
         assert!(SockRef::from(&stream).keepalive().unwrap());
         assert!(stream.nodelay().unwrap());
+        #[cfg(not(windows))]
+        assert_eq!(link_timeout::get(&stream).unwrap(), Duration::from_secs(10));
     }
 
     #[tokio::test]
