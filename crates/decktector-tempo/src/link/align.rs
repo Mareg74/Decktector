@@ -5,12 +5,9 @@ use decktector_core::model::DeckId;
 /// Beats in a bar, and the quantum of the session.
 pub(super) const BEATS_PER_BAR: f64 = 4.0;
 
-/// How far off a beat may be, in beats: 23 ms at 128 BPM.
+/// How far off a beat may be, in beats: 23 ms at 128 BPM. Also how much two
+/// errors may differ and still be the same one.
 const TOLERANCE: f64 = 0.05;
-
-/// How many beats in a row must be off before the bar is moved, so that one
-/// late packet does not shake every app of the session.
-const OFF_BEATS_TO_REALIGN: u8 = 2;
 
 /// Where in the bar beat `beat_in_measure` (1-4) falls, from 0 to 3. `None`
 /// for a beat that has no place in a bar.
@@ -27,13 +24,18 @@ pub(super) fn phase_error(actual: f64, expected: f64) -> f64 {
     (actual - expected + half_bar).rem_euclid(BEATS_PER_BAR) - half_bar
 }
 
-/// Decides when the session is off the source deck's beats for good.
+/// Decides when the session is off the source deck's beats for good: when two
+/// beats in a row are off by the same amount.
+///
+/// One late packet must not shake every app of the session. Nor must a
+/// one-beat loop, where the deck says the same beat again and again: the
+/// error then changes with each beat, and no move of the bar would settle it.
 #[derive(Debug, Default)]
 pub(super) struct BeatAligner {
-    /// The deck whose beats are counted.
+    /// The deck whose beats are compared.
     deck: Option<DeckId>,
-    /// Its last beats in a row that were off.
-    off_beats: u8,
+    /// How far off its last beat was, if it was.
+    last_error: Option<f64>,
 }
 
 impl BeatAligner {
@@ -44,7 +46,7 @@ impl BeatAligner {
         if self.deck != Some(deck_id) {
             *self = Self {
                 deck: Some(deck_id),
-                off_beats: 0,
+                last_error: None,
             };
         }
     }
@@ -52,15 +54,15 @@ impl BeatAligner {
     /// Takes in how far off a beat was. `true` when the bar must be moved.
     pub fn is_off(&mut self, phase_error: f64) -> bool {
         if phase_error.abs() <= TOLERANCE {
-            self.off_beats = 0;
+            self.last_error = None;
             return false;
         }
-        self.off_beats += 1;
-        if self.off_beats < OFF_BEATS_TO_REALIGN {
-            return false;
-        }
-        self.off_beats = 0;
-        true
+        let confirmed = self
+            .last_error
+            .is_some_and(|last| self::phase_error(phase_error, last).abs() <= TOLERANCE);
+        // Once the bar has moved, the next beats are compared afresh.
+        self.last_error = (!confirmed).then_some(phase_error);
+        confirmed
     }
 }
 
@@ -111,7 +113,7 @@ mod tests {
     fn two_off_beats_in_a_row_realign() {
         let mut aligner = following(1);
 
-        assert!(!aligner.is_off(-0.06));
+        assert!(!aligner.is_off(0.06));
         assert!(aligner.is_off(0.06));
         // Starts over once moved.
         assert!(!aligner.is_off(0.06));
@@ -124,6 +126,66 @@ mod tests {
         for error in [0.0, 0.3, 0.0, 0.3, 0.05, 0.3] {
             assert!(!aligner.is_off(error), "{error}");
         }
+    }
+
+    #[test]
+    fn beats_off_by_different_amounts_do_not_realign() {
+        let mut aligner = following(1);
+
+        assert!(!aligner.is_off(-0.06));
+        assert!(!aligner.is_off(0.06));
+        assert!(!aligner.is_off(0.5));
+        // The last one is the first of a new pair.
+        assert!(aligner.is_off(0.54));
+    }
+
+    #[test]
+    fn an_on_time_beat_between_two_off_ones_starts_over() {
+        let mut aligner = following(1);
+
+        for error in [0.5, 0.0, 0.5] {
+            assert!(!aligner.is_off(error), "{error}");
+        }
+    }
+
+    #[test]
+    fn errors_are_compared_the_short_way_round() {
+        for (first, second) in [(-2.0, 1.99), (1.99, -2.0)] {
+            let mut aligner = following(1);
+            assert!(!aligner.is_off(first));
+            assert!(aligner.is_off(second), "{first} then {second}");
+        }
+    }
+
+    /// The deck says the same beat again while the session moves on.
+    #[test]
+    fn a_one_beat_loop_never_realigns() {
+        let mut aligner = following(1);
+
+        for error in [0.0, 1.0, -2.0, -1.0].repeat(4) {
+            assert!(!aligner.is_off(error), "{error}");
+        }
+    }
+
+    #[test]
+    fn leaving_a_one_beat_loop_realigns_once_two_beats_agree() {
+        let mut aligner = following(1);
+        for error in [0.0, 1.0, -2.0, -1.0, 0.0, 1.0] {
+            assert!(!aligner.is_off(error), "{error}");
+        }
+
+        // The beat after the loop is as far off as the loop's last one.
+        assert!(aligner.is_off(1.0));
+    }
+
+    #[test]
+    fn a_jump_realigns_on_its_second_beat() {
+        let mut aligner = following(1);
+        for error in [0.0, 0.01, 0.0, -1.5] {
+            assert!(!aligner.is_off(error), "{error}");
+        }
+
+        assert!(aligner.is_off(-1.48));
     }
 
     #[test]

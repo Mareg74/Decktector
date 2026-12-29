@@ -288,8 +288,8 @@ fn sendable_bpm(deck: &DeckTempo) -> Option<f64> {
     deck.bpm.filter(|bpm| LINK_BPM.contains(bpm))
 }
 
-/// Checks the session against a beat, and moves its bar if it has been off
-/// for long enough. Only the source deck's beats count.
+/// Checks the session against a beat, and moves its bar if it is off for
+/// good. Only the source deck's beats count.
 fn align(
     session: &mut dyn LinkSession,
     aligner: &mut BeatAligner,
@@ -642,6 +642,21 @@ mod tests {
         rig.beat(1, 2, 5.5).await;
         rig.beat(1, 3, 6.5).await;
         assert_eq!(rig.link().phases_forced, [(1.0, rig.at(5.5))]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_one_beat_loop_leaves_the_bar_alone_until_it_ends() {
+        let rig = Rig::start(TempoSource::Master).await;
+        rig.update_deck(deck(1, true, 120.0)).await;
+
+        for beats in 0..10 {
+            rig.beat(1, 1, f64::from(beats)).await;
+        }
+        assert_eq!(rig.link().phases_forced, []);
+
+        rig.beat(1, 2, 10.0).await;
+        rig.beat(1, 3, 11.0).await;
+        assert_eq!(rig.link().phases_forced, [(1.0, rig.at(10.0))]);
     }
 
     #[tokio::test(start_paused = true)]
