@@ -6,7 +6,7 @@
 
 **Architecture:** La branche `origin/feat/bpm-output` apporte le crate `decktector-tempo` et la sortie OSC. Un `TempoFeed` commun lit platines et battements ; chaque sortie a son propre service et sa propre tâche, pour qu'une panne reste isolée. Le shell Tauri expose commandes et statuts, l'onglet « BPM output » les affiche.
 
-**Tech Stack:** Rust 2021, Tokio, Tauri 2, React/Zustand, `rusty_link` 0.4.9, `keyring` 3, `socket2`.
+**Tech Stack:** Rust 2021, Tokio, Tauri 2, React/Zustand, `rusty_link` 0.4.9, `socket2`.
 
 **Spec:** `docs/superpowers/specs/2026-12-29-bpm-outputs-design.md`
 
@@ -16,7 +16,7 @@
 - Source : `TempoSource` existant (`Master` ou `Deck { deck_id }`, 1 à 6).
 - Platine à l'arrêt ou BPM inconnu : aucun envoi.
 - grandMA2 : TCP, port 30000 par défaut, fin de ligne `\r\n`, BPM entier, Speed Masters 3.1 à 3.16.
-- Mot de passe : trousseau du système uniquement ; jamais dans réglages, logs, statuts, erreurs ou vue distante. Tout type qui le contient a un `Debug` masqué.
+- Mot de passe : stocké avec les réglages de l'app, sans trousseau système (décision de l'utilisateur) ; jamais dans logs, statuts, erreurs ou vue distante. Tout type qui le contient a un `Debug` masqué.
 - Les types TypeScript de `src/renderer/src/model` sont générés par `npm run test:rust`, jamais écrits à la main ; seul `index.ts` est manuel.
 - Commits locaux sur `feat/bpm-outputs` ; aucun push.
 
@@ -115,18 +115,17 @@ impl Ma2OutputService {
 - [ ] Implémenter. Délais : connexion 5 s, réponse au login 2 s, nouvel essai 3 s, 30 s après un refus. Keepalive TCP : inactivité 5 s, intervalle 2 s. Lire en continu pour vider le tampon ; EOF ou erreur vaut déconnexion. Un changement de config ou de mot de passe coupe l'attente et rouvre la session. Sans mot de passe enregistré, envoyer `""`. Ne jamais tracer le contenu envoyé ou reçu.
 - [ ] `npm run test:rust && npm run lint:rust` passent. Committer.
 
-### Task 4: Mot de passe et commandes Tauri grandMA2
+### Task 4: Commandes Tauri grandMA2
 
 **Files:**
-- Create: `src-tauri/src/ma2.rs`, `src-tauri/src/ma2_password.rs`
-- Modify: `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `Cargo.toml`
+- Create: `src-tauri/src/ma2.rs`
+- Modify: `src-tauri/src/lib.rs`, `crates/decktector-tempo/src/ma2/service.rs`
 
-**Interfaces — Produces:** commandes `ma2_output_status() -> Ma2OutputStatus`, `set_ma2_output_config(config)`, `set_ma2_password(password: String)`, `clear_ma2_password()`, `has_ma2_password() -> bool` ; événement `tempo:ma2-status`. Aucune commande ne renvoie le mot de passe.
+**Interfaces — Produces:** commandes `ma2_output_status() -> Ma2OutputStatus`, `set_ma2_output_config(config: Ma2OutputConfig, password: String) -> Result<(), String>` ; événement `tempo:ma2-status`.
 
-- [ ] `keyring` 3 avec les fonctions natives macOS et Windows, et Secret Service vendored sous Linux. Trait `PasswordStore { load, save, clear }`, réel et en mémoire.
-- [ ] Tests avec le magasin en mémoire : `a_saved_password_reaches_the_service`, `clearing_forgets_it`, `an_unusable_password_is_not_saved`, `the_store_is_not_read_while_the_output_is_off` (évite une demande du trousseau au lancement).
-- [ ] Appels au trousseau dans `spawn_blocking` ; en cas d'échec, erreur lisible sans le secret. Brancher service et commandes sur le modèle de `tempo.rs`.
-- [ ] `cargo test -p decktector && npm run lint:rust` passent (adapter le nom du paquet à `src-tauri/Cargo.toml`). Committer.
+- [ ] Tests : `an_unchanged_password_keeps_the_connection`, `a_new_password_reconnects`, `an_unusable_password_is_reported_and_stops_the_output` (message sans la valeur).
+- [ ] Brancher service et commandes sur le modèle de `tempo.rs` : mot de passe d'abord, puis config. Un mot de passe inutilisable applique la config avec `enabled = false`.
+- [ ] `cargo test -p decktector -p decktector-tempo && npm run lint:rust` passent. Committer.
 
 ### Task 5: Sortie Ableton Link
 
@@ -158,13 +157,13 @@ Commandes `link_output_status`, `set_link_output_config` ; événement `tempo:li
 ### Task 6: Onglet de réglages
 
 **Files:**
-- Create: `src/renderer/src/lib/{link-output-config,ma2-output-config}.ts` et leurs `.test.ts`, `src/renderer/src/state/{link-output,ma2-output}.ts`, `src/renderer/src/components/{LinkOutputSection,Ma2OutputSection,Ma2PasswordRow,Ma2RoutesEditor}.tsx`
+- Create: `src/renderer/src/lib/{link-output-config,ma2-output-config}.ts` et leurs `.test.ts`, `src/renderer/src/state/{link-output,ma2-output}.ts`, `src/renderer/src/components/{LinkOutputSection,Ma2OutputSection,Ma2RoutesEditor}.tsx`
 - Modify: `src/renderer/src/state/{settings,tempo-output-sync}.ts`, `src/renderer/src/components/{SettingsDialog,SettingControls}.tsx`, `src/renderer/src/model/index.ts`, `src/renderer/src/assets/main.css`
 
-**Interfaces — Produces:** réglages `linkOutput: LinkOutputConfig` et `ma2Output: Ma2OutputConfig` ; `sanitizeLinkOutput(raw)`, `sanitizeMa2Output(raw)` ; `describeLinkStatus`, `describeMa2Status`.
+**Interfaces — Produces:** réglages `linkOutput: LinkOutputConfig`, `ma2Output: Ma2OutputConfig` et `ma2Password: string` ; `sanitizeLinkOutput(raw)`, `sanitizeMa2Output(raw)` ; `describeLinkStatus`, `describeMa2Status`.
 
-- [ ] Tests : une valeur stockée invalide redonne les défauts (`enabled: false`, `127.0.0.1`, `30000`, utilisateur vide, une route master vers 3.1) ; une clé `password` présente dans le stockage est supprimée ; chaque `Ma2State` a un texte distinct ; les réglages persistent et se synchronisent.
-- [ ] Construire les deux sections sous l'OSC. grandMA2 : adresse, port, utilisateur, mot de passe (`type="password"`, boutons Save et Clear, champ vidé après enregistrement, « Saved » si présent), routes, état. Aide fixe : « Telnet sends the password unencrypted. Use a dedicated grandMA2 user. » et « On the console: Setup → Console → Global Settings → Telnet → Login Enabled. »
+- [ ] Tests : une valeur stockée invalide redonne les défauts (`enabled: false`, `127.0.0.1`, `30000`, utilisateur vide, une route master vers 3.1) ; un `ma2Password` stocké qui n'est pas une chaîne redonne `""` ; config et mot de passe partent ensemble vers `set_ma2_output_config` ; chaque `Ma2State` a un texte distinct ; les réglages persistent et se synchronisent.
+- [ ] Construire les deux sections sous l'OSC. grandMA2 : adresse, port, utilisateur, mot de passe (champ `type="password"` ordinaire, comme les autres réglages), routes, état. Aide fixe : « Telnet sends the password unencrypted. Use a dedicated grandMA2 user. » et « On the console: Setup → Console → Global Settings → Telnet → Login Enabled. »
 - [ ] Ajouter `CHANGELOG.md` (`[Unreleased]`) et une section README « BPM output ».
 - [ ] `npm test && npm run typecheck && npm run lint` passent. Committer.
 
@@ -172,5 +171,5 @@ Commandes `link_output_status`, `set_link_output_config` ; événement `tempo:li
 
 - [ ] Suite complète : `cargo fmt --all --check`, `npm run test:rust`, `npm run lint:rust`, `npm test`, `npm run typecheck`, `npm run lint`, `git diff --exit-code src/renderer/src/model`.
 - [ ] Lancer `npm run dev:sim` avec un récepteur OSC, une fausse console et un pair Link locaux ; vérifier lecture, pitch, pause, changement de master, redémarrage de la console.
-- [ ] Vérifier que ni les réglages stockés, ni la sortie de l'app, ni le flux de la vue distante ne contiennent le mot de passe de test.
+- [ ] Vérifier que ni la sortie de l'app ni le flux de la vue distante ne contiennent le mot de passe de test.
 - [ ] Lister pour l'utilisateur ce qui reste à valider sur grandMA2 onPC : textes de réponse au login et mouvement du Speed Master.

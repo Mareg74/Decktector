@@ -47,8 +47,8 @@ grandMA2 onPC en Telnet.
   contrôle, pour qu'aucune autre commande ne puisse être injectée.
 
 ### Mot de passe
-- Stocké dans le trousseau du système, jamais dans les réglages, les logs, le
-  statut ou la vue distante. L'interface sait seulement s'il est enregistré.
+- Stocké avec les autres réglages de l'app, sans trousseau système (décision de l'utilisateur, 2026-12-29).
+- Il n'apparaît ni dans les logs, ni dans le statut, ni dans la vue distante.
 - Le Telnet le transmet en clair : l'interface conseille un utilisateur MA dédié.
 
 ## Hors périmètre
