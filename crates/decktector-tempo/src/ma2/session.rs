@@ -34,6 +34,9 @@ pub(super) struct Timings {
     /// How long the desk has to answer the login before the BPM is sent
     /// without knowing.
     pub login_reply: Duration,
+    /// How long after the login a late answer still counts. Beyond it, "login
+    /// failed" is about someone else's login, not ours.
+    pub late_reply: Duration,
     /// How long a desk that stopped reading may hold a command back.
     pub write: Duration,
     /// Between a lost or failed connection and the next attempt.
@@ -55,6 +58,7 @@ impl Default for Timings {
         Self {
             connect: Duration::from_secs(5),
             login_reply: Duration::from_secs(2),
+            late_reply: Duration::from_secs(10),
             write: Duration::from_secs(5),
             retry: Duration::from_secs(3),
             refused_retry: Duration::from_secs(30),
@@ -157,7 +161,8 @@ impl From<Interrupt> for SessionEnd {
 enum Login {
     /// The desk may still answer; no BPM goes out.
     Pending,
-    /// It did not in time; a late answer still counts.
+    /// It did not in time; a late answer still counts for a while
+    /// ([`Timings::late_reply`]).
     Unconfirmed,
     Accepted,
 }
@@ -189,7 +194,8 @@ async fn try_session(
     let line = login_line(&config.user, password);
     send(&mut stream, line.as_bytes(), timings, inputs).await?;
 
-    let reply_deadline = Instant::now() + timings.login_reply;
+    let login_sent = Instant::now();
+    let reply_deadline = login_sent + timings.login_reply;
     let mut login = Login::Pending;
     let mut reply = ReplyBuffer::default();
     let mut buffer = [0u8; READ_BUFFER];
@@ -197,13 +203,20 @@ async fn try_session(
     let mut sent = vec![None; config.routes.len()];
 
     loop {
+        let mut check_again = false;
         if login != Login::Pending {
-            send_changes(&mut stream, config, &mut sent, timings, inputs).await?;
+            check_again = send_changes(&mut stream, config, &mut sent, timings, inputs).await?;
             report(login == Login::Accepted, route_statuses(config, &sent));
         }
 
         tokio::select! {
+            // In this order because a desk that never stops talking must not hold
+            // the rest up, and because the last branch is always ready.
+            biased;
             changed = inputs.decks_changed() => changed?,
+            () = sleep_until(reply_deadline), if login == Login::Pending => {
+                login = Login::Unconfirmed;
+            }
             read = stream.read(&mut buffer) => {
                 let length = read.map_err(|error| lost(&error))?;
                 if length == 0 {
@@ -211,7 +224,12 @@ async fn try_session(
                 }
                 // Once in, what the desk says is read only so that it does
                 // not pile up on its side.
-                if login != Login::Accepted {
+                let awaiting_answer = match login {
+                    Login::Pending => true,
+                    Login::Unconfirmed => login_sent.elapsed() < timings.late_reply,
+                    Login::Accepted => false,
+                };
+                if awaiting_answer {
                     match reply.push(&buffer[..length]) {
                         Some(LoginOutcome::Accepted) => login = Login::Accepted,
                         Some(LoginOutcome::Refused) => return Err(SessionEnd::LoginRefused),
@@ -219,9 +237,9 @@ async fn try_session(
                     }
                 }
             }
-            () = sleep_until(reply_deadline), if login == Login::Pending => {
-                login = Login::Unconfirmed;
-            }
+            // Decks that changed during a send were taken in then, and will
+            // not wake this up: only a pass that sent nothing may wait.
+            () = std::future::ready(()), if check_again => {}
         }
     }
 }
@@ -242,14 +260,18 @@ async fn connect(
 
 /// Sends the routes whose rounded BPM is not the one last sent. A route
 /// whose deck has no tempo sends nothing: the desk keeps what it has.
+///
+/// Tells whether anything was sent. If so, the decks may have changed
+/// meanwhile, for any route: call it again.
 async fn send_changes(
     stream: &mut TcpStream,
     config: &ValidMa2Config,
     sent: &mut [Option<u16>],
     timings: &Timings,
     inputs: &mut Inputs<'_>,
-) -> Result<(), SessionEnd> {
+) -> Result<bool, SessionEnd> {
     let reading = inputs.reading();
+    let mut any_sent = false;
     for (route, sent) in config.routes.iter().zip(sent) {
         let bpm = reading
             .source(route.source)
@@ -261,8 +283,9 @@ async fn send_changes(
         let line = speed_line(route.speed_master, f64::from(bpm));
         send(stream, line.as_bytes(), timings, inputs).await?;
         *sent = Some(bpm);
+        any_sent = true;
     }
-    Ok(())
+    Ok(any_sent)
 }
 
 fn route_statuses(config: &ValidMa2Config, sent: &[Option<u16>]) -> Vec<Ma2RouteStatus> {
@@ -348,6 +371,7 @@ mod tests {
             Timings {
                 connect: Duration::from_secs(5),
                 login_reply: Duration::from_secs(2),
+                late_reply: Duration::from_secs(10),
                 write: Duration::from_secs(5),
                 retry: Duration::from_secs(3),
                 refused_retry: Duration::from_secs(30),
@@ -411,10 +435,17 @@ mod tests {
 
         configure(&stream, &Timings::default()).unwrap();
 
-        assert!(SockRef::from(&stream).keepalive().unwrap());
+        let socket = SockRef::from(&stream);
+        assert!(socket.keepalive().unwrap());
         assert!(stream.nodelay().unwrap());
-        #[cfg(not(windows))]
-        assert_eq!(link_timeout::get(&stream).unwrap(), Duration::from_secs(10));
+        // Where they can be read back.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let seconds = Duration::from_secs;
+            assert_eq!(socket.tcp_keepalive_time().unwrap(), seconds(5));
+            assert_eq!(socket.tcp_keepalive_interval().unwrap(), seconds(2));
+            assert_eq!(link_timeout::get(&stream).unwrap(), seconds(10));
+        }
     }
 
     #[tokio::test]

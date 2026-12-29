@@ -334,6 +334,40 @@ async fn routes_two_decks_to_two_speed_masters() {
 }
 
 #[tokio::test]
+async fn decks_that_change_during_a_send_are_not_forgotten() {
+    // In either order: the change missed may be for the route being sent, a
+    // later one or an earlier one.
+    for burst in [[(1, 120.0), (2, 140.0)], [(2, 140.0), (1, 120.0)]] {
+        let console = Console::start().await;
+        let rig = Rig::start(
+            Ma2OutputConfig {
+                routes: vec![
+                    route("a", TempoSource::Deck { deck_id: 1 }, 1),
+                    route("b", TempoSource::Deck { deck_id: 2 }, 2),
+                ],
+                ..config(console.address())
+            },
+            quick_retry(),
+        );
+        let mut connection = console.accept_login().await;
+        rig.wait_for_state(Ma2State::Connected).await;
+
+        for (deck_id, bpm) in burst {
+            rig.update_deck(playing(deck_id, bpm));
+        }
+
+        let mut lines = [connection.next_line().await, connection.next_line().await];
+        lines.sort();
+        assert_eq!(
+            lines,
+            ["SpecialMaster 3.1 At 120", "SpecialMaster 3.2 At 140"]
+        );
+        rig.wait_for(|status| status.routes == [sent("a", 120), sent("b", 140)])
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn a_paused_deck_sends_nothing() {
     let console = Console::start().await;
     let rig = Rig::start(config(console.address()), quick_retry());
@@ -504,6 +538,29 @@ async fn a_late_answer_still_counts() {
 
         rig.wait_for_state(state).await;
     }
+}
+
+#[tokio::test]
+async fn an_answer_that_comes_too_late_is_ignored() {
+    let console = Console::start().await;
+    let window = Duration::from_millis(100);
+    let timings = Timings {
+        late_reply: window,
+        ..impatient()
+    };
+    let rig = Rig::start(config(console.address()), timings);
+    let mut connection = console.accept().await;
+    connection.next_line().await;
+    rig.wait_for_state(Ma2State::LoginUnconfirmed).await;
+    tokio::time::sleep(window).await;
+
+    connection.reply("Login failed\r\n").await;
+
+    // Still open, and still in use.
+    connection.assert_quiet().await;
+    rig.update_deck(playing(1, 128.0));
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 128");
+    assert_eq!(rig.service.status().state, Ma2State::LoginUnconfirmed);
 }
 
 #[tokio::test]
