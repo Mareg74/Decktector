@@ -1,6 +1,6 @@
 //! Exercises [`ProlinkEngine`] against real UDP sockets on the loopback
 //! adapter, broadcasting fake Pro DJ Link traffic in-process (the same
-//! packets `crates/prolink/src/bin/cdj-sim.rs` sends standalone) rather than
+//! packets `crates/prolink/src/bin/cdj-sim/main.rs` sends standalone) rather than
 //! feeding it a mock — this is the one test in the whole phase-2 change that
 //! proves the actual wire-parsing path end to end, not just each parser in
 //! isolation.

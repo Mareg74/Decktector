@@ -23,24 +23,56 @@
 //! that — but a discovered device's *address* is the address it is replayed
 //! from.
 //!
+//! Beat Link (and so Beat Link Trigger) ignores every packet sent from the
+//! address its own virtual player uses. A sim sharing that address is seen,
+//! ignored once Beat Link is online, expired ten seconds later, and seen
+//! again, forever. `--bind` gives the sim an address of its own. On macOS an
+//! alias on the loopback interface does it, as Beat Link never picks that
+//! interface for itself. The alias has to be an unused address of the
+//! machine's network, and `--broadcast` the machine's own address, because
+//! Beat Link's status socket is bound to it and gets no broadcasts:
+//!   sudo ifconfig lo0 alias 192.0.2.250 netmask 255.255.255.255
+//!   cdj-sim --bind 192.0.2.250 --broadcast 192.0.2.30
+//!
+//! Each player has a made-up track loaded, and answers for its title,
+//! waveform, beat grid and cues over TCP as a real one does (see
+//! [`metadata_server`]). Beat Link running as a device above 4 only asks
+//! when every player is a model it knows to take its requests, by exact
+//! name: `CDJ-3000`, what `--count` uses, is one. Running as one of the four
+//! players, which it does when fewer than four are there, it needs an address
+//! per player: give `--bind` as many, separated by commas.
+//!
+//! The first player is tempo master, or the one `--master` names. Typing a
+//! player's number and Enter while the sim runs hands the role over.
+//!
 //! Usage:
 //!   cdj-sim [--count N] [--names CDJ-2000,CDJ-3000] [--mixer]
 //!           [--interval-ms 1500] [--broadcast 255.255.255.255]
-//!           [--bpm 128] [--precise-position]
+//!           [--bpm 128] [--precise-position] [--bind IP[,IP...]]
+//!           [--master N]
 //!   cdj-sim --replay DIR [--replay-target 127.0.0.1] [--speed 1.0] [--loop]
 
+mod metadata_server;
+mod tracks;
+
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use prolink::beat::{build_beat_packet, build_precise_position};
 use prolink::capture::{stream_jsonl, UdpRecord};
 use prolink::discovery::{build_keepalive, DeviceKind};
 use prolink::status::{build_status, RawPlayState};
 use prolink::{ANNOUNCE_PORT, BEAT_PORT, STATUS_PORT};
 use tokio::net::UdpSocket;
+use tokio::sync::watch;
 use tokio::time;
+
+use metadata_server::Player;
+use tracks::{beat_in_bar, next_beat, SimTrack};
 
 /// How often a status packet goes out per simulated deck — matches a real
 /// player's own rate (see `prolink::status`'s module doc).
@@ -48,6 +80,11 @@ const STATUS_INTERVAL: Duration = Duration::from_millis(200);
 /// How long a freshly "loaded" deck sits cued before this tool starts it
 /// playing — long enough to see the cued state in the UI before it moves.
 const CUE_DURATION: Duration = Duration::from_secs(2);
+
+/// Where a status packet says whether an SD card is in, and that none is.
+/// Left at zero it says there is one, and Beat Link keeps asking about it.
+const SD_STATE_OFFSET: usize = 0x73;
+const SD_EMPTY: u8 = 4;
 
 /// `udp.jsonl` within a session directory: the file replay reads.
 const UDP_LOG: &str = "udp.jsonl";
@@ -64,9 +101,31 @@ struct Config {
     devices: Vec<SimulatedDevice>,
     interval: Duration,
     broadcast_addr: Ipv4Addr,
-    bpm: f64,
+    /// The local addresses to send from and announce: one for all devices, or
+    /// one per player. Picked when empty.
+    bind: Vec<Ipv4Addr>,
+    /// One tempo for every player; each track's own when absent.
+    bpm: Option<f64>,
+    /// The player that starts as tempo master; the first one when absent.
+    master: Option<u8>,
     precise_position: bool,
     replay: Option<ReplayConfig>,
+}
+
+impl Config {
+    fn players(&self) -> Vec<u8> {
+        self.devices
+            .iter()
+            .map(|device| device.device_number)
+            .filter(|&number| DeviceKind::from_device_number(number) == DeviceKind::Player)
+            .collect()
+    }
+
+    fn has_mixer(&self) -> bool {
+        self.devices
+            .iter()
+            .any(|device| DeviceKind::from_device_number(device.device_number) == DeviceKind::Mixer)
+    }
 }
 
 /// Set only by `--replay`, and mutually exclusive with everything the
@@ -98,7 +157,9 @@ impl Default for Config {
             ],
             interval: Duration::from_millis(1500),
             broadcast_addr: Ipv4Addr::new(255, 255, 255, 255),
-            bpm: 128.0,
+            bind: Vec::new(),
+            bpm: None,
+            master: None,
             precise_position: false,
             replay: None,
         }
@@ -109,7 +170,9 @@ fn parse_args() -> Config {
     let defaults = Config::default();
     let mut interval = defaults.interval;
     let mut broadcast_addr = defaults.broadcast_addr;
+    let mut bind = defaults.bind;
     let mut bpm = defaults.bpm;
+    let mut master = defaults.master;
     let mut precise_position = defaults.precise_position;
     let mut replay_session: Option<PathBuf> = None;
     let mut replay_target = Ipv4Addr::LOCALHOST;
@@ -147,11 +210,25 @@ fn parse_args() -> Config {
                     .and_then(|v| v.parse().ok())
                     .expect("--broadcast needs an IPv4 address");
             }
-            "--bpm" => {
-                bpm = args
+            "--bind" => {
+                bind = args
                     .next()
-                    .and_then(|v| v.parse().ok())
-                    .expect("--bpm needs a number");
+                    .and_then(|v| v.split(',').map(|ip| ip.parse().ok()).collect())
+                    .expect("--bind needs IPv4 addresses, separated by commas");
+            }
+            "--bpm" => {
+                bpm = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .expect("--bpm needs a number"),
+                );
+            }
+            "--master" => {
+                master = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .expect("--master needs a player number"),
+                );
             }
             "--precise-position" => precise_position = true,
             "--replay" => {
@@ -197,7 +274,7 @@ fn parse_args() -> Config {
         None => (1..=count)
             .map(|device_number| SimulatedDevice {
                 device_number,
-                name: format!("CDJ-3000 #{device_number}"),
+                name: "CDJ-3000".to_string(),
             })
             .collect(),
     };
@@ -218,7 +295,9 @@ fn parse_args() -> Config {
         devices,
         interval,
         broadcast_addr,
+        bind,
         bpm,
+        master,
         precise_position,
         replay,
     }
@@ -233,7 +312,11 @@ fn print_usage() {
     eprintln!("  --mixer              also simulate a mixer at device 33");
     eprintln!("  --interval-ms MS     keep-alive broadcast interval in ms (default 1500)");
     eprintln!("  --broadcast ADDR     broadcast address (default 255.255.255.255)");
-    eprintln!("  --bpm BPM            shared tempo for every simulated deck (default 128)");
+    eprintln!("  --bind IP[,IP...]    local address to send from and announce: one for");
+    eprintln!("                       all devices, or one per player");
+    eprintln!("  --bpm BPM            one tempo for every deck (default: each track's own)");
+    eprintln!("  --master N           player that starts as tempo master (default: the first);");
+    eprintln!("                       type a number and Enter to change it while running");
     eprintln!("  --precise-position   also emit CDJ-3000-style precise-position packets");
     eprintln!("                       for the first simulated player");
     eprintln!();
@@ -248,27 +331,26 @@ fn print_usage() {
 async fn main() -> anyhow::Result<()> {
     let config = parse_args();
     let peer_count = config.devices.len() as u8;
-    let first_player = config
-        .devices
-        .iter()
-        .find(|device| DeviceKind::from_device_number(device.device_number) == DeviceKind::Player)
-        .map(|device| device.device_number);
-
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+    let players = config.players();
+    let first_player = players.first().copied();
 
     if let Some(replay) = &config.replay {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
         socket.set_broadcast(true)?;
         return replay_session(replay, &socket).await;
     }
 
-    // The address our simulated players announce as their own. Receivers
-    // read the IP out of the keep-alive payload (that is where real players
-    // learn where to unicast status), so it has to be a real local address
-    // rather than the wildcard this socket is bound to — loopback when the
-    // sim is talking to something on this machine, which is what it is for.
-    let sim_ip = local_ipv4().unwrap_or(Ipv4Addr::LOCALHOST);
-    socket.set_broadcast(true)?;
-    let socket = Arc::new(socket);
+    let master = match config.master {
+        Some(number) => pick_master(&number.to_string(), &players)?,
+        None => first_player.unwrap_or_default(),
+    };
+    let (master_tx, master_rx) = watch::channel(master);
+
+    let mut endpoints = Vec::new();
+    for bind in assign_addresses(&config.bind, config.devices.len(), config.has_mixer())? {
+        let (socket, ip) = open_socket(bind).await?;
+        endpoints.push((Arc::new(socket), ip));
+    }
 
     println!(
         "Broadcasting {} simulated device(s) to {}:{{{},{},{}}} every {:?}",
@@ -277,20 +359,25 @@ async fn main() -> anyhow::Result<()> {
     for device in &config.devices {
         println!("  device {} — {}", device.device_number, device.name);
     }
-    println!("Ctrl+C to stop.");
+    serve_metadata(&config, &endpoints).await;
+    println!("  deck {master} is tempo master");
+    println!("Type a deck number and Enter to make it master, Ctrl+C to stop.");
+    std::thread::spawn(move || read_masters(&players, &master_tx));
 
-    for device in &config.devices {
+    for (device, (socket, _)) in config.devices.iter().zip(&endpoints) {
         if DeviceKind::from_device_number(device.device_number) != DeviceKind::Player {
             continue; // The mixer's status packets don't share the CDJ shape.
         }
         let emit_precise_position =
             config.precise_position && first_player == Some(device.device_number);
+        let track = SimTrack::loaded_on(device.device_number, config.bpm);
         tokio::spawn(simulate_deck(
             device.device_number,
-            device.device_number == first_player.unwrap_or(device.device_number),
+            master_rx.clone(),
             config.bpm,
+            track,
             emit_precise_position,
-            Arc::clone(&socket),
+            Arc::clone(socket),
             config.broadcast_addr,
         ));
     }
@@ -298,10 +385,9 @@ async fn main() -> anyhow::Result<()> {
     let mut tick = time::interval(config.interval);
     loop {
         tick.tick().await;
-        for device in &config.devices {
-            let mac = [0x02, 0x00, 0x00, 0x00, 0x00, device.device_number];
-            let packet =
-                build_keepalive(device.device_number, &device.name, mac, sim_ip, peer_count);
+        for (device, (socket, ip)) in config.devices.iter().zip(&endpoints) {
+            let mac = simulated_mac(device.device_number);
+            let packet = build_keepalive(device.device_number, &device.name, mac, *ip, peer_count);
             if let Err(error) = socket
                 .send_to(&packet, (config.broadcast_addr, ANNOUNCE_PORT))
                 .await
@@ -313,6 +399,117 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
+}
+
+/// Hands the tempo master role to each deck whose number is typed, until the
+/// input ends. On a thread of its own, as reading a terminal blocks.
+fn read_masters(players: &[u8], master: &watch::Sender<u8>) {
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match pick_master(&line, players) {
+            Ok(number) => {
+                master.send_replace(number);
+                println!("deck {number} is now tempo master");
+            }
+            Err(error) => eprintln!("{error}"),
+        }
+    }
+}
+
+/// The player `typed` names, if it is one of the simulated ones.
+fn pick_master(typed: &str, players: &[u8]) -> anyhow::Result<u8> {
+    typed
+        .trim()
+        .parse()
+        .ok()
+        .filter(|number| players.contains(number))
+        .with_context(|| format!("no player {} here: pick one of {players:?}", typed.trim()))
+}
+
+/// Whether a player shows as synced: only when it follows the lead and does
+/// play at its tempo, as sync would have it.
+fn is_synced(device_number: u8, lead: u8, bpm: Option<f64>) -> bool {
+    let tempo = |player| SimTrack::loaded_on(player, bpm).bpm;
+    device_number != lead && tempo(device_number) == tempo(lead)
+}
+
+/// A made-up MAC address per device. It must differ from the ones Decktector
+/// makes up for itself (`02:00:00:00:00:NN`): it drops devices with those as
+/// its own echo until it has met another peer.
+fn simulated_mac(device_number: u8) -> [u8; 6] {
+    [0x02, 0x00, 0x00, 0x00, 0x01, device_number]
+}
+
+/// The address each device uses, in order, `None` where it is to be picked.
+/// The mixer, last if there is one, has no track to serve and shares the
+/// first player's.
+fn assign_addresses(
+    bind: &[Ipv4Addr],
+    devices: usize,
+    has_mixer: bool,
+) -> anyhow::Result<Vec<Option<Ipv4Addr>>> {
+    let players = devices - usize::from(has_mixer);
+    let mut addresses: Vec<_> = match bind {
+        [] => vec![None; players],
+        [ip] => vec![Some(*ip); players],
+        ips if ips.len() == players => ips.iter().copied().map(Some).collect(),
+        ips => anyhow::bail!(
+            "--bind has {} addresses for {players} players: give one, or one per player",
+            ips.len()
+        ),
+    };
+    if has_mixer {
+        addresses.push(bind.first().copied());
+    }
+    Ok(addresses)
+}
+
+/// Starts a metadata server on each address that has players. Without one
+/// the decks still play, only untitled, so a failure is told and lived with.
+async fn serve_metadata(config: &Config, endpoints: &[(Arc<UdpSocket>, Ipv4Addr)]) {
+    let mut players_by_address: BTreeMap<Ipv4Addr, Vec<Player>> = BTreeMap::new();
+    for (device, (_, ip)) in config.devices.iter().zip(endpoints) {
+        if DeviceKind::from_device_number(device.device_number) == DeviceKind::Player {
+            let track = SimTrack::loaded_on(device.device_number, config.bpm);
+            println!(
+                "  deck {} plays {} — {}, {} BPM, at {ip}",
+                device.device_number,
+                track.artist(),
+                track.title(),
+                track.bpm
+            );
+            players_by_address.entry(*ip).or_default().push(Player {
+                device_number: device.device_number,
+                track,
+            });
+        }
+    }
+    for (ip, players) in players_by_address {
+        if let Err(error) = metadata_server::start(ip, players).await {
+            eprintln!("no track titles or waveforms from {ip}: {error}");
+        }
+    }
+}
+
+/// Opens the socket the simulated traffic leaves from, along with the address
+/// the simulated players announce as their own.
+///
+/// Receivers read that address out of the keep-alive payload (it is where
+/// real players learn where to unicast status), so without `bind` it has to
+/// be a real local address rather than the wildcard the socket is bound to —
+/// loopback when the machine has no other.
+async fn open_socket(bind: Option<Ipv4Addr>) -> anyhow::Result<(UdpSocket, Ipv4Addr)> {
+    let socket = UdpSocket::bind((bind.unwrap_or(Ipv4Addr::UNSPECIFIED), 0))
+        .await
+        .with_context(|| match bind {
+            Some(ip) => format!("cannot send from {ip}: is it an address of this machine?"),
+            None => "cannot open a UDP socket".to_string(),
+        })?;
+    socket.set_broadcast(true)?;
+    let announced = bind.or_else(local_ipv4).unwrap_or(Ipv4Addr::LOCALHOST);
+    Ok((socket, announced))
 }
 
 /// Sends a recorded session's datagrams back out with the spacing they were
@@ -397,20 +594,22 @@ fn local_ipv4() -> Option<Ipv4Addr> {
 }
 
 /// Runs one simulated deck's status/beat traffic for as long as the process
-/// lives: cued for [`CUE_DURATION`], then playing indefinitely at `bpm`,
+/// lives: cued for [`CUE_DURATION`], then playing indefinitely,
 /// broadcasting a status packet at the real ~5 Hz rate and a beat packet
-/// once per simulated beat. `is_lead` makes this deck report itself as
-/// tempo master and on-air, so a simulated multi-deck session has exactly
-/// one of each — matching how a real booth usually runs.
+/// once per simulated beat. The track starts over when it ends. The deck
+/// `master` names reports itself as tempo master and on-air, so a simulated
+/// multi-deck session has exactly one of each — matching how a real booth
+/// usually runs. `shared_bpm` is the tempo set for every deck, if any.
 async fn simulate_deck(
     device_number: u8,
-    is_lead: bool,
-    bpm: f64,
+    master: watch::Receiver<u8>,
+    shared_bpm: Option<f64>,
+    track: SimTrack,
     emit_precise_position: bool,
     socket: Arc<UdpSocket>,
     broadcast_addr: Ipv4Addr,
 ) {
-    let track_id = 1000 + u32::from(device_number);
+    let bpm = track.bpm;
     let started_at = Instant::now();
     let mut beat_count: u32 = 0;
 
@@ -422,25 +621,28 @@ async fn simulate_deck(
             _ = status_tick.tick() => {
                 let playing = started_at.elapsed() >= CUE_DURATION;
                 let play_state = if playing { RawPlayState::Playing } else { RawPlayState::PausedAtCue };
-                let beat_in_bar = (beat_count % 4) as u8 + 1;
-                let packet = build_status(
+                let master = *master.borrow();
+                let is_master = device_number == master;
+                let mut packet = build_status(
                     device_number,
                     play_state,
-                    is_lead,
-                    !is_lead,
-                    is_lead,
+                    is_master,
+                    is_synced(device_number, master, shared_bpm),
+                    is_master,
                     0.0,
                     Some(bpm),
                     Some(beat_count),
-                    Some(beat_in_bar),
-                    Some(track_id),
+                    Some(beat_in_bar(beat_count)),
+                    Some(track.id),
                 );
+                packet[SD_STATE_OFFSET] = SD_EMPTY;
                 if let Err(error) = socket.send_to(&packet, (broadcast_addr, STATUS_PORT)).await {
                     eprintln!("failed to send status for device {device_number}: {error}");
                 }
 
                 if emit_precise_position && playing {
-                    let position_ms = (started_at.elapsed() - CUE_DURATION).as_millis() as u32;
+                    let played = (started_at.elapsed() - CUE_DURATION).as_secs_f64();
+                    let position_ms = (played % track.duration_seconds() * 1000.0) as u32;
                     let packet = build_precise_position(device_number, position_ms);
                     if let Err(error) = socket.send_to(&packet, (broadcast_addr, BEAT_PORT)).await {
                         eprintln!("failed to send precise position for device {device_number}: {error}");
@@ -451,13 +653,90 @@ async fn simulate_deck(
                 if started_at.elapsed() < CUE_DURATION {
                     continue; // Not playing yet — a cued deck doesn't advance beats.
                 }
-                beat_count += 1;
-                let beat_in_bar = (beat_count % 4) as u8 + 1;
-                let packet = build_beat_packet(device_number, 0.0, Some(bpm), beat_in_bar);
+                beat_count = next_beat(beat_count, &track);
+                let packet =
+                    build_beat_packet(device_number, 0.0, Some(bpm), beat_in_bar(beat_count));
                 if let Err(error) = socket.send_to(&packet, (broadcast_addr, BEAT_PORT)).await {
                     eprintln!("failed to send beat for device {device_number}: {error}");
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 250);
+    const B: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 251);
+
+    #[test]
+    fn decktector_does_not_take_a_simulated_player_for_itself() {
+        let watcher = prolink::discovery::DeviceWatcher::new();
+        let mac = simulated_mac(2);
+        watcher.ingest(&build_keepalive(2, "CDJ-3000", mac, A, 1), A);
+
+        assert!(!prolink::presence::is_own_broadcast(&watcher.devices()[0]));
+    }
+
+    #[test]
+    fn only_a_simulated_player_can_be_master() {
+        assert_eq!(pick_master(" 2\n", &[1, 2]).unwrap(), 2);
+        for typed in ["3", "33", "two"] {
+            let error = pick_master(typed, &[1, 2]).unwrap_err().to_string();
+            assert!(error.contains(typed), "{error}");
+        }
+    }
+
+    #[test]
+    fn only_a_player_at_the_leads_tempo_is_synced() {
+        assert!(is_synced(2, 1, Some(128.0)));
+        assert!(!is_synced(1, 1, Some(128.0)));
+        assert!(!is_synced(2, 1, None));
+    }
+
+    #[test]
+    fn one_address_is_shared_by_every_device() {
+        assert_eq!(assign_addresses(&[A], 3, true).unwrap(), [Some(A); 3]);
+        assert_eq!(assign_addresses(&[], 2, false).unwrap(), [None; 2]);
+    }
+
+    #[test]
+    fn several_addresses_go_one_to_a_player_and_the_mixer_shares_the_first() {
+        let addresses = assign_addresses(&[A, B], 3, true).unwrap();
+
+        assert_eq!(addresses, [Some(A), Some(B), Some(A)]);
+    }
+
+    #[test]
+    fn too_few_addresses_for_the_players_is_an_error() {
+        assert!(assign_addresses(&[A, B], 3, false).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_bound_sim_sends_from_the_address_it_announces() {
+        let (socket, announced) = open_socket(Some(Ipv4Addr::LOCALHOST)).await.unwrap();
+
+        assert_eq!(announced, Ipv4Addr::LOCALHOST);
+        assert_eq!(socket.local_addr().unwrap().ip(), Ipv4Addr::LOCALHOST);
+    }
+
+    #[tokio::test]
+    async fn an_address_this_machine_lacks_is_named_in_the_error() {
+        // TEST-NET-1: reserved for documentation, never a local address.
+        let missing = Ipv4Addr::new(192, 0, 2, 1);
+
+        let error = open_socket(Some(missing)).await.unwrap_err();
+
+        assert!(error.to_string().contains("192.0.2.1"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_unbound_sim_sends_from_any_address() {
+        let (socket, announced) = open_socket(None).await.unwrap();
+
+        assert_eq!(socket.local_addr().unwrap().ip(), Ipv4Addr::UNSPECIFIED);
+        assert_ne!(announced, Ipv4Addr::UNSPECIFIED);
     }
 }

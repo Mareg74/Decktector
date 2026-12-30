@@ -238,16 +238,18 @@ async fn phases_a_and_b_capture_every_simulated_device_at_a_full_decode_rate() {
     // DJ Link ports, so anything else Pro DJ Link on the machine or the
     // LAN — a Decktector window left open, real players in the room —
     // legitimately shows up here too.
-    for simulated in [
-        "CDJ-3000 #1",
-        "CDJ-3000 #2",
-        "CDJ-3000 #3",
-        "CDJ-3000 #4",
-        "DJM-900NXS2",
+    for (number, name) in [
+        (1, "CDJ-3000"),
+        (2, "CDJ-3000"),
+        (3, "CDJ-3000"),
+        (4, "CDJ-3000"),
+        (33, "DJM-900NXS2"),
     ] {
         assert!(
-            devices.iter().any(|device| device["name"] == simulated),
-            "{simulated} missing from the device table: {last_snapshot}"
+            devices
+                .iter()
+                .any(|device| device["deviceNumber"] == number && device["name"] == name),
+            "{name} {number} missing from the device table: {last_snapshot}"
         );
     }
     // Our own keep-alive is in there on purpose: without it real players

@@ -73,7 +73,7 @@ Out of scope — do not touch these:
 
 - Follow the conventions already in `crates/prolink/`: module-level doc
   comments explaining _why_, manual argument parsing (no `clap` — see
-  `crates/prolink/src/bin/cdj-sim.rs` for the established pattern), and
+  `crates/prolink/src/bin/cdj-sim/main.rs` for the established pattern), and
   `tracing` for diagnostics.
 - Conventional Commits, one commit per task below.
 - Every bug fix ships with a regression test; this crate already has a test
@@ -266,7 +266,7 @@ The capture tool itself must not be first-run on-site. Everything except real
 player behaviour can be exercised now:
 
 - **Phases A and B** against `cdj-sim`
-  (`crates/prolink/src/bin/cdj-sim.rs`), which broadcasts real wire-format
+  (`crates/prolink/src/bin/cdj-sim/main.rs`), which broadcasts real wire-format
   keep-alives, status and beat packets. Run `cdj-sim --count 4 --mixer` and
   confirm `udp.jsonl` fills, `devices.jsonl` lists four players and a mixer,
   and the decode rate is 100%.
