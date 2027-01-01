@@ -15,6 +15,15 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 
 ### Added
 
+- **BPM output** — a new Settings tab sends the decks' BPM to lighting and video
+  software, from the tempo master or from a deck you pick. Three outputs, each off by
+  default and independent of the others:
+  - **OSC** — the BPM, the beats and the bar start, or messages of your own, to as many
+    receivers as you need.
+  - **Ableton Link** — Decktector leads the tempo and the bar of the Link apps on the
+    network. Nothing to set up beyond switching it on.
+  - **grandMA2** — sets Speed Masters 3.1 to 3.16 over Telnet. Telnet sends the password
+    unencrypted, so use a dedicated grandMA2 user.
 - **Update BPM on grandMA2** — a button in the grandMA2 settings sends the Master's last
   BPM to the console again, when no deck is playing or on air.
 - **Waveform overview settings** — in Interface, the whole-track waveform gets its own
@@ -35,23 +44,7 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 - The remote view shows the header logo set in the app, and follows every change.
 - Several computers can run Decktector on the same network: each takes its own number, 7
   then 8 and up, where both used to keep 7. The Devices tab tells this computer from the
-  others. A computer still on 1.7.0 keeps 7 and the updated one moves.
-
-## [1.7.0] - 2026-12-29
-
-The decks' BPM sent to lighting and video software, over OSC, Ableton Link or grandMA2.
-
-### Added
-
-- **BPM output** — a new Settings tab sends the decks' BPM to lighting and video
-  software, from the tempo master or from a deck you pick. Three outputs, each off by
-  default and independent of the others:
-  - **OSC** — the BPM, the beats and the bar start, or messages of your own, to as many
-    receivers as you need.
-  - **Ableton Link** — Decktector leads the tempo and the bar of the Link apps on the
-    network. Nothing to set up beyond switching it on.
-  - **grandMA2** — sets Speed Masters 3.1 to 3.16 over Telnet. Telnet sends the password
-    unencrypted, so use a dedicated grandMA2 user.
+  others. A computer on an older version keeps 7 and the updated one moves.
 
 ## [1.6.0] - 2026-11-15
 
