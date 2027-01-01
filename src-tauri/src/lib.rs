@@ -6,6 +6,7 @@
 
 mod devices;
 mod download;
+mod download_folder;
 mod events;
 mod lineup_file;
 mod link;
@@ -29,6 +30,7 @@ use prolink::discovery::DeviceWatcher;
 use prolink_engine::{supervise, InterfacePreference, ProlinkEngine, TASK_RESTART_DELAY};
 use tauri::{Manager, State, Window};
 
+use download_folder::DownloadFolder;
 use window_prefs::{SleepBlocker, WindowPrefs};
 
 /// Label of the window declared in `tauri.conf.json`. Every other window is
@@ -146,6 +148,9 @@ pub fn run() {
             devices::list_devices,
             devices::set_prolink_interface,
             download::download_deck_track,
+            download_folder::download_folder,
+            download_folder::choose_download_folder,
+            download_folder::reset_download_folder,
             lineup_file::export_lineup_file,
             lineup_file::import_lineup_file,
             project_links::open_project_link
@@ -161,6 +166,7 @@ pub fn run() {
                 remote::open_screen_store(app.handle()),
             );
             app.manage(Arc::clone(&remote));
+            app.manage(DownloadFolder::for_app(app.handle()));
 
             events::forward_to_renderer(app.handle().clone(), Arc::clone(&engine));
             timecode::forward_to_renderer(app.handle().clone(), Arc::clone(&timecode));

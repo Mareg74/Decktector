@@ -2733,6 +2733,10 @@ input[type='checkbox']:focus-visible {
   color: rgb(var(--onair-rgb));
 }
 
+.download-folder-path {
+  overflow-wrap: anywhere;
+}
+
 .custom-logo-actions {
   display: flex;
   flex-wrap: wrap;

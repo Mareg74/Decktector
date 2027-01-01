@@ -24,6 +24,8 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
   that comes back, a name and a code of your choice or a random one. Its link stays the same
   from one start to the next, and Decktector keeps its display settings, even if it opens
   the link in another browser or at another address. The guest link keeps its random token.
+- **Download folder** — in Interface, choose where downloaded tracks are saved. Until then
+  they still go to Downloads/Decktector.
 - The remote view shows Decktector's icon in the browser tab.
 
 ### Fixed

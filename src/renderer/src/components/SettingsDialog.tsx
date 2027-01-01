@@ -6,6 +6,7 @@ import { THEMES } from '../lib/theme'
 import { WAVEFORM_PLAYHEAD_POSITION_OPTIONS } from '../lib/waveform-playhead'
 import type { NetworkInterfaceInfo } from '../model'
 import { useRemoteStore } from '../state/remote'
+import { useDownloadFolder } from '../state/download-folder'
 import { useRemoteScreenStore } from '../state/remote-screen'
 import {
   DECK_VIEW_PRESETS,
@@ -26,6 +27,7 @@ import { CustomLogoSetting } from './CustomLogoSetting'
 import { DECK_VIEW_TOGGLE_GROUPS } from './deck-view-toggle-rows'
 import { DeckLabelsEditor } from './DeckLabelsEditor'
 import { DevicesPanel } from './DevicesPanel'
+import { DownloadFolderSetting } from './DownloadFolderSetting'
 import { LineupEditor } from './LineupEditor'
 import { RemoteLineupSettings } from './RemoteLineupSettings'
 import { RemoteQrCode } from './RemoteQrCode'
@@ -92,6 +94,11 @@ export function SettingsDialog({
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
   const update = <K extends keyof Settings>(key: K) => {
     return (value: Settings[K]): void => settings.update(key, value)
+  }
+  // The download folder is kept by the desktop shell, not with the settings.
+  const resetAllSettings = (): void => {
+    settings.resetAll()
+    if (IS_TAURI) void useDownloadFolder.getState().reset()
   }
   const activePreset = matchingDeckViewPreset(settings)
 
@@ -337,12 +344,13 @@ export function SettingsDialog({
                     value={settings.allowTrackDownload}
                     onChange={update('allowTrackDownload')}
                   />
+                  <DownloadFolderSetting />
                 </section>
               )}
 
               <section className="settings-section">
                 <h3>Reset</h3>
-                <ResetSettingsSetting onReset={settings.resetAll} />
+                <ResetSettingsSetting onReset={resetAllSettings} />
               </section>
             </>
           )}
