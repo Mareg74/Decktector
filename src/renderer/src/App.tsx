@@ -25,8 +25,10 @@ import { connectDevicesToEngine, useDevicesStore } from './state/devices'
 import { connectDownloadToEngine } from './state/download'
 import { toggleFullscreen } from './state/fullscreen'
 import { connectLineupBroadcast } from './state/lineup-broadcast'
+import { connectLineupToRemote } from './state/lineup-remote'
 import { connectPanelWindowRegistry } from './state/panel-windows'
 import { connectRemoteToEngine } from './state/remote'
+import { noteDeckViewChanged } from './state/remote-screen'
 import { connectSettingsBroadcast } from './state/settings-broadcast'
 import { useDeckViewToggles, useSettings } from './state/settings'
 import { connectSettingsToApp } from './state/settings-sync'
@@ -63,6 +65,7 @@ function App(): React.JSX.Element {
   useEffect(() => connectSettingsToApp('main'), [])
   useEffect(() => connectSettingsBroadcast(), [])
   useEffect(() => connectLineupBroadcast(), [])
+  useEffect(() => connectLineupToRemote(), [])
   useEffect(() => connectTimecodeToEngine(), [])
   useEffect(() => connectTimecodeFollowOnAir(), [])
   useEffect(() => connectDevicesToEngine(), [])
@@ -82,6 +85,7 @@ function App(): React.JSX.Element {
   const selectView = (next: DeckView): void => {
     setView(next)
     saveDeckView(next)
+    noteDeckViewChanged()
   }
 
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)

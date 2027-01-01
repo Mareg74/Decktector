@@ -137,6 +137,9 @@ pub fn run() {
             link::set_link_output_config,
             remote::remote_status,
             remote::set_remote_config,
+            remote::set_remote_lineup,
+            remote::remote_screens,
+            remote::set_remote_screens,
             remote::remote_qr_svg,
             remote::regenerate_remote_token,
             devices::list_devices,
@@ -151,9 +154,10 @@ pub fn run() {
             // which only exists once the app handle is available — this is
             // the earliest point that is true, so the service is built here
             // rather than alongside `timecode` and `device_watcher` above.
-            let remote = RemoteService::new(
+            let remote = RemoteService::with_screens(
                 Arc::clone(&engine),
                 remote::resolve_asset_source(app.handle()),
+                remote::open_screen_store(app.handle()),
             );
             app.manage(Arc::clone(&remote));
 

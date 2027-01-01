@@ -1,10 +1,12 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 
+import { remoteLink } from '../lib/remote-screens'
 import { THEMES } from '../lib/theme'
 import { WAVEFORM_PLAYHEAD_POSITION_OPTIONS } from '../lib/waveform-playhead'
 import type { NetworkInterfaceInfo } from '../model'
 import { useRemoteStore } from '../state/remote'
+import { useRemoteScreenStore } from '../state/remote-screen'
 import {
   DECK_VIEW_PRESETS,
   matchingDeckViewPreset,
@@ -13,6 +15,7 @@ import {
   TIMECODE_FRAME_RATE_OPTIONS,
   TIMECODE_PROTOCOL_OPTIONS,
   UI_SCALE_RANGE,
+  WAVEFORM_OVERVIEW_HEIGHT_RANGE,
   WAVEFORM_SATURATION_RANGE,
   useSettings,
   type DeckViewPreset,
@@ -24,6 +27,9 @@ import { DECK_VIEW_TOGGLE_GROUPS } from './deck-view-toggle-rows'
 import { DeckLabelsEditor } from './DeckLabelsEditor'
 import { DevicesPanel } from './DevicesPanel'
 import { LineupEditor } from './LineupEditor'
+import { RemoteLineupSettings } from './RemoteLineupSettings'
+import { RemoteQrCode } from './RemoteQrCode'
+import { RemoteScreensEditor } from './RemoteScreensEditor'
 import { LinkOutputSection } from './LinkOutputSection'
 import { Ma2OutputSection } from './Ma2OutputSection'
 import { OnAirSourceSetting } from './OnAirSourceSetting'
@@ -32,6 +38,7 @@ import { ChoiceRow, SliderRow, TextRow, ToggleRow } from './SettingControls'
 import { TempoOutputSection } from './TempoOutputSection'
 import { TrackDownloadSetting } from './TrackDownloadSetting'
 
+const asPixels = (value: number): string => `${value} px`
 const asPercent = (value: number): string => `${Math.round(value * 100)} %`
 
 const SETTINGS_TABS = [
@@ -81,6 +88,7 @@ export function SettingsDialog({
   const panelRef = useRef<HTMLDivElement>(null)
   const settings = useSettings()
   const remoteStatus = useRemoteStore()
+  const screenName = useRemoteScreenStore((s) => s.name)
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
   const update = <K extends keyof Settings>(key: K) => {
     return (value: Settings[K]): void => settings.update(key, value)
@@ -90,7 +98,6 @@ export function SettingsDialog({
   const [networkInterfaces, setNetworkInterfaces] = useState<NetworkInterfaceInfo[]>([])
   const [midiPorts, setMidiPorts] = useState<string[]>([])
   const [ltcDevices, setLtcDevices] = useState<string[]>([])
-  const [remoteQrSvg, setRemoteQrSvg] = useState<string | null>(null)
 
   useEffect(() => {
     if (!isTauri()) return
@@ -137,9 +144,10 @@ export function SettingsDialog({
   )
   const remoteHost = selectedInterface?.ip ?? networkInterfaces[0]?.ip ?? 'localhost'
   const scheme = remoteStatus.useTls ? 'https' : 'http'
-  const remoteUrl = remoteStatus.listening
-    ? `${scheme}://${remoteHost}:${remoteStatus.port}/${remoteStatus.token ? `?token=${remoteStatus.token}` : ''}`
+  const remoteOrigin = remoteStatus.listening
+    ? `${scheme}://${remoteHost}:${remoteStatus.port}`
     : null
+  const remoteUrl = remoteOrigin && remoteLink(remoteOrigin, remoteStatus.token)
 
   const handleRegenerateToken = (): void => {
     if (!isTauri()) return
@@ -147,15 +155,6 @@ export function SettingsDialog({
       console.error('Failed to regenerate remote token:', error)
     )
   }
-
-  useEffect(() => {
-    // A stale SVG from a previous URL is never shown: the `<img>` below only
-    // renders while `remoteUrl` is set, so there is nothing to reset here.
-    if (!isTauri() || !remoteUrl) return
-    invoke<string>('remote_qr_svg', { url: remoteUrl })
-      .then(setRemoteQrSvg)
-      .catch((error) => console.error('Failed to render the remote view QR code:', error))
-  }, [remoteUrl])
 
   return (
     <div className="settings-backdrop" onClick={onClose}>
@@ -191,6 +190,12 @@ export function SettingsDialog({
         </nav>
 
         <div className="settings-tab-panel">
+          {screenName !== null && (
+            <p className="setting-hint screen-owner">
+              These settings belong to the screen <strong>{screenName}</strong>. Decktector keeps
+              them for next time.
+            </p>
+          )}
           {activeTab === 'Interface' && (
             <>
               <section className="settings-section">
@@ -234,7 +239,7 @@ export function SettingsDialog({
                   onChange={update('uiScale')}
                 />
                 <SliderRow
-                  label="Waveform saturation"
+                  label="Detail waveform saturation"
                   hint="100 % shows the rekordbox color waveform as-is; 0 % is fully white, like a CDJ's White waveform display mode"
                   value={settings.waveformSaturation}
                   range={WAVEFORM_SATURATION_RANGE}
@@ -242,8 +247,8 @@ export function SettingsDialog({
                   onChange={update('waveformSaturation')}
                 />
                 <ToggleRow
-                  label="Mirrored waveform"
-                  hint="Centers waveforms symmetrically around their center line like on a CDJ"
+                  label="Mirrored detail waveform"
+                  hint="Centers it symmetrically around its center line like on a CDJ"
                   checked={settings.waveformMirrored}
                   onChange={update('waveformMirrored')}
                 />
@@ -273,6 +278,32 @@ export function SettingsDialog({
                   onChange={update('enlargeOnAirDeck')}
                 />
                 <OnAirSourceSetting value={settings.onAirSource} onChange={update('onAirSource')} />
+              </section>
+
+              <section className="settings-section">
+                <h3>Waveform overview</h3>
+                <SliderRow
+                  label="Overview height"
+                  hint="Taller makes peaks and breaks easier to tell apart — never more than half of the deck's waveform area"
+                  value={settings.waveformOverviewHeight}
+                  range={WAVEFORM_OVERVIEW_HEIGHT_RANGE}
+                  format={asPixels}
+                  onChange={update('waveformOverviewHeight')}
+                />
+                <SliderRow
+                  label="Overview saturation"
+                  hint="0 % is the theme's single color; 100 % shows the rekordbox colors"
+                  value={settings.waveformOverviewSaturation}
+                  range={WAVEFORM_SATURATION_RANGE}
+                  format={asPercent}
+                  onChange={update('waveformOverviewSaturation')}
+                />
+                <ToggleRow
+                  label="Mirrored overview"
+                  hint="Off, only the top half is drawn, twice as tall"
+                  checked={settings.waveformOverviewMirrored}
+                  onChange={update('waveformOverviewMirrored')}
+                />
               </section>
 
               {IS_TAURI && (
@@ -358,7 +389,7 @@ export function SettingsDialog({
             </>
           )}
 
-          {activeTab === 'Line up' && <LineupEditor />}
+          {activeTab === 'Line up' && (IS_TAURI ? <LineupEditor /> : <RemoteLineupSettings />)}
 
           {IS_TAURI && activeTab === 'Timecode' && (
             <section className="settings-section">
@@ -471,7 +502,7 @@ export function SettingsDialog({
               />
               <ToggleRow
                 label="Require access token"
-                hint="Puts a random token in the link and QR code, renewed on every start. Off, the link is a plain address anyone on the network can open."
+                hint="Puts a random token in the guest link and QR code, renewed on every start. Named screens keep their own code. Off, the link is a plain address anyone on the network can open."
                 checked={settings.remoteRequireToken}
                 onChange={update('remoteRequireToken')}
               />
@@ -523,14 +554,11 @@ export function SettingsDialog({
               )}
               {remoteUrl && (
                 <>
-                  <p className="setting-hint">Open this on another device on the same network:</p>
+                  <p className="setting-hint">
+                    Guest link — open it on another device on the same network:
+                  </p>
                   <p className="setting-hint setting-value-selectable">{remoteUrl}</p>
-                  {remoteQrSvg && (
-                    <img
-                      alt="QR code for the remote view URL"
-                      src={`data:image/svg+xml;utf8,${encodeURIComponent(remoteQrSvg)}`}
-                    />
-                  )}
+                  <RemoteQrCode url={remoteUrl} />
                   {remoteStatus.useTls && (
                     <p className="setting-hint">
                       🔒 TLS Encrypted: Self-signed certificate. On first scan, tap &ldquo;Advanced
@@ -547,14 +575,15 @@ export function SettingsDialog({
                         type="button"
                         className="setting-btn"
                         onClick={handleRegenerateToken}
-                        title="Generates a new token and disconnects all currently active browsers"
+                        title="Generates a new random token and disconnects the browsers using the old one. Named screens stay."
                       >
-                        ↻ Rotate link & disconnect devices
+                        ↻ Rotate link & disconnect guests
                       </button>
                     </div>
                   )}
                 </>
               )}
+              <RemoteScreensEditor origin={remoteOrigin} />
             </section>
           )}
 

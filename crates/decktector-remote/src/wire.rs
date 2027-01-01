@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 /// the socket itself, first.
 pub const SNAPSHOT_CHANNEL: &str = "engine:snapshot";
 
+/// Channel carrying the night's running order. Also without an
+/// [`EngineEvent`] counterpart: the lineup belongs to the desktop renderer,
+/// which hands it over for the browsers to show.
+pub const LINEUP_CHANNEL: &str = "lineup:state";
+
 /// One message on the wire.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteMessage {

@@ -291,7 +291,7 @@ to allow Decktector.
 ## Remote view
 
 A second screen — a phone by the lighting desk, a laptop out front — can watch the
-same decks the desktop app shows, in any browser on the local network. It is
+same decks and lineup the desktop app shows, in any browser on the local network. It is
 **off by default**: turn it on from Settings → Remote view, which also shows the
 URL and a QR code once it is listening.
 
@@ -300,9 +300,9 @@ no write path from a remote client back into the engine, and shell-only controls
 (window behaviour, timecode output) are hidden there since they would not do
 anything.
 
-The link is gated by a token embedded in the URL, **regenerated every time the
+The guest link is gated by a token embedded in the URL, **regenerated every time the
 server starts** — closing and reopening the remote view drops anyone using the old
-link, and **Rotate link & disconnect devices** does the same on demand. This is a
+link, and **Rotate link & disconnect guests** does the same on demand. This is a
 guard against someone on the same network stumbling onto the feed, not hardened
 authentication: **a venue network is not a trusted network**, and nothing sensitive
 should be exposed through this beyond what is already on screen.
@@ -310,6 +310,14 @@ should be exposed through this beyond what is already on screen.
 **Require access token** (on by default) can be turned off for a private booth
 network: the link becomes a plain address that stays the same across restarts, and
 anyone who can reach the port sees the feed.
+
+**Named screens**, in the same settings tab, are for the computers that come back, such as
+the lighting desk's. Each has a name and a code of its own — typed in or random — so its
+link survives restarts and **Rotate link**, and its display settings (theme, waveforms, deck
+layout…) are kept by Decktector rather than by the browser. Those settings are the one thing
+a browser can save, and only for its own screen. Two browsers on the same code share them:
+the last change wins, and the other shows it once reloaded. Deleting a screen or changing its
+code disconnects it. A short code is easier to guess: on a shared network, prefer a random one.
 
 The same settings tab narrows who can reach it:
 
