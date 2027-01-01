@@ -73,8 +73,8 @@ should just work on any network size, including four CDJs with all of 1-4 taken.
 dbserver is the fallback if NFS doesn't answer (e.g. an unsupported media slot),
 and _that_ route only answers a virtual CDJ numbered 1-4 on players older than the
 CDJ-3000. Decktector claims 7 by default (the conventional virtual-CDJ number,
-which no physical player can take), falling back to 6, 5, then 4 down to 1 when
-those are taken — so on a full four-player network of older players the dbserver
+which no physical player can take), then 8 to 15 when another computer already runs
+Decktector or a similar tool, and 6 down to 1 only as a last resort — so on a full four-player network of older players the dbserver
 fallback alone wouldn't get metadata either.
 
 A CDJ-3000 can be renumbered to player 5 or 6, which frees a number in range, for

@@ -33,6 +33,9 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 - The remote view shows the lineup set in the app, notes included, and follows every edit.
   It used to show each browser's own copy, which never changed.
 - The remote view shows the header logo set in the app, and follows every change.
+- Several computers can run Decktector on the same network: each takes its own number, 7
+  then 8 and up, where both used to keep 7. The Devices tab tells this computer from the
+  others. A computer still on 1.7.0 keeps 7 and the updated one moves.
 
 ## [1.7.0] - 2026-12-29
 
