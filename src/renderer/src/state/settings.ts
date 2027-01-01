@@ -209,7 +209,7 @@ export interface Settings {
   waveformMirrored: boolean
   /** Same choice as `waveformMirrored`, for the whole-track overview. */
   waveformOverviewMirrored: boolean
-  /** 0 = the overview in the theme's single color, 1 = in the rekordbox colors. */
+  /** 0 = the overview in the theme's single color, 1 = in the detail waveform's colors. */
   waveformOverviewSaturation: number
   /** Height of the overview in px, when the detail waveform shares the deck with it. */
   waveformOverviewHeight: number

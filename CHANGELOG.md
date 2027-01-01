@@ -18,7 +18,7 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 - **Update BPM on grandMA2** — a button in the grandMA2 settings sends the Master's last
   BPM to the console again, when no deck is playing or on air.
 - **Waveform overview settings** — in Interface, the whole-track waveform gets its own
-  height (30 to 120 px), rekordbox colors and mirrored or half display, so peaks and breaks
+  height (30 to 120 px), the detail waveform's colors and mirrored or half display, so peaks and breaks
   are easier to spot.
 - **Named screens in the remote view** — give the lighting desk's computer, or any other
   that comes back, a name and a code of your choice or a random one. Its link stays the same

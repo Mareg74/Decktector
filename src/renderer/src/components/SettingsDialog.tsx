@@ -305,7 +305,7 @@ export function SettingsDialog({
                 />
                 <SliderRow
                   label="Overview saturation"
-                  hint="0 % is the theme's single color; 100 % shows the rekordbox colors"
+                  hint="0 % is the theme's single color; 100 % shows the same colors as the detail waveform"
                   value={settings.waveformOverviewSaturation}
                   range={WAVEFORM_SATURATION_RANGE}
                   format={asPercent}
