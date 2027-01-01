@@ -132,6 +132,13 @@ pub fn set_remote_lineup(service: State<'_, Arc<RemoteService>>, lineup: serde_j
     service.hub().set_lineup(lineup);
 }
 
+/// Hands over the header logo the same way: a `data:` URL, or nothing for the
+/// built-in one.
+#[tauri::command]
+pub fn set_remote_logo(service: State<'_, Arc<RemoteService>>, logo: Option<String>) {
+    service.hub().set_logo(logo);
+}
+
 #[tauri::command]
 pub fn remote_screens(service: State<'_, Arc<RemoteService>>) -> Vec<RemoteScreen> {
     service.screens()

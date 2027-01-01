@@ -8,6 +8,7 @@
 //!
 //! [`TrackInfo`]: decktector_core::model::TrackInfo
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use decktector_core::Engine;
@@ -28,10 +29,10 @@ pub type MessageText = Arc<str>;
 pub struct RemoteHub {
     engine: Arc<dyn Engine>,
     tx: broadcast::Sender<MessageText>,
-    /// The running order as the desktop renderer last handed it over, kept
-    /// for browsers that connect later; `None` until it does. Opaque here:
+    /// What the desktop renderer last handed over, by channel (the running
+    /// order, the logo), kept for browsers that connect later. Opaque here:
     /// its shape belongs to the renderer on both ends.
-    lineup: Mutex<Option<serde_json::Value>>,
+    handed_over: Mutex<BTreeMap<&'static str, serde_json::Value>>,
 }
 
 impl RemoteHub {
@@ -39,7 +40,7 @@ impl RemoteHub {
         Arc::new(Self {
             engine,
             tx: broadcast::channel(CLIENT_BUFFER).0,
-            lineup: Mutex::new(None),
+            handed_over: Mutex::default(),
         })
     }
 
@@ -69,13 +70,23 @@ impl RemoteHub {
 
     /// Shows `lineup` on every connected browser, and on those to come.
     pub fn set_lineup(&self, lineup: serde_json::Value) {
-        let mut current = self.lock_lineup();
-        if current.as_ref() == Some(&lineup) {
+        self.hand_over(wire::LINEUP_CHANNEL, lineup);
+    }
+
+    /// Shows `logo` in the header of every browser, now and to come; `None`
+    /// is the built-in one.
+    pub fn set_logo(&self, logo: Option<String>) {
+        self.hand_over(wire::LOGO_CHANNEL, logo.into());
+    }
+
+    fn hand_over(&self, channel: &'static str, payload: serde_json::Value) {
+        let mut current = self.lock_handed_over();
+        if current.get(channel) == Some(&payload) {
             return;
         }
-        *current = Some(lineup.clone());
+        current.insert(channel, payload.clone());
         // Sent under the lock, so browsers get successive edits in order.
-        self.broadcast(&lineup_message(lineup));
+        self.broadcast(&handed_over_message(channel, payload));
     }
 
     /// A new subscriber, plus the texts it must be sent first so it starts
@@ -90,11 +101,12 @@ impl RemoteHub {
     }
 
     /// Everything a browser needs to be up to date: the engine's snapshot,
-    /// then the lineup if there is one — used on connect and after a lag.
+    /// then whatever the app handed over — used on connect and after a lag.
     pub fn hydration_texts(&self) -> anyhow::Result<Vec<MessageText>> {
         let mut texts = vec![self.snapshot_text()?];
-        if let Some(lineup) = self.lock_lineup().clone() {
-            texts.push(serde_json::to_string(&lineup_message(lineup))?.into());
+        for (channel, payload) in self.lock_handed_over().iter() {
+            let message = handed_over_message(channel, payload.clone());
+            texts.push(serde_json::to_string(&message)?.into());
         }
         Ok(texts)
     }
@@ -131,19 +143,19 @@ impl RemoteHub {
         let _ = self.tx.send(text.into());
     }
 
-    /// Only ever held to read or replace the value, so a panic while holding
+    /// Only ever held to read or replace a value, so a panic while holding
     /// it leaves nothing half-written.
-    fn lock_lineup(&self) -> MutexGuard<'_, Option<serde_json::Value>> {
-        self.lineup
+    fn lock_handed_over(&self) -> MutexGuard<'_, BTreeMap<&'static str, serde_json::Value>> {
+        self.handed_over
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-fn lineup_message(lineup: serde_json::Value) -> wire::RemoteMessage {
+fn handed_over_message(channel: &str, payload: serde_json::Value) -> wire::RemoteMessage {
     wire::RemoteMessage {
-        channel: wire::LINEUP_CHANNEL.to_string(),
-        payload: lineup,
+        channel: channel.to_string(),
+        payload,
     }
 }
 

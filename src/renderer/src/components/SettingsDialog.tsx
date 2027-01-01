@@ -225,7 +225,13 @@ export function SettingsDialog({
 
               <section className="settings-section">
                 <h3>Logo</h3>
-                <CustomLogoSetting logo={settings.customLogo} onChange={update('customLogo')} />
+                {IS_TAURI ? (
+                  <CustomLogoSetting logo={settings.customLogo} onChange={update('customLogo')} />
+                ) : (
+                  <p className="setting-hint">
+                    The logo follows the one set in the Decktector app.
+                  </p>
+                )}
               </section>
 
               <section className="settings-section">

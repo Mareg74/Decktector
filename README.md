@@ -291,7 +291,7 @@ to allow Decktector.
 ## Remote view
 
 A second screen — a phone by the lighting desk, a laptop out front — can watch the
-same decks and lineup the desktop app shows, in any browser on the local network. It is
+same decks, lineup and header logo the desktop app shows, in any browser on the local network. It is
 **off by default**: turn it on from Settings → Remote view, which also shows the
 URL and a QR code once it is listening.
 

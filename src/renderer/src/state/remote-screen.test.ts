@@ -22,7 +22,7 @@ describe('pickScreenSettings', () => {
 
 describe('parseScreenDisplay', () => {
   it('reads back what was saved', () => {
-    const settings = { ...DEFAULT_SETTINGS, uiScale: 1.2, showDeckBpm: false, customLogo: null }
+    const settings = { ...DEFAULT_SETTINGS, uiScale: 1.2, showDeckBpm: false }
     const saved = JSON.parse(
       JSON.stringify({ settings: pickScreenSettings(settings), deckView: 'quad' })
     )
@@ -46,12 +46,13 @@ describe('parseScreenDisplay', () => {
 
   it('ignores settings a screen has no say in', () => {
     const display = parseScreenDisplay(
-      { settings: { remotePort: 1, ma2Password: 'x' } },
+      { settings: { remotePort: 1, ma2Password: 'x', customLogo: null } },
       DEFAULT_SETTINGS
     )
 
     expect(display?.settings).not.toHaveProperty('remotePort')
     expect(display?.settings).not.toHaveProperty('ma2Password')
+    expect(display?.settings).not.toHaveProperty('customLogo')
   })
 
   it('has nothing to apply for a screen that never saved', () => {

@@ -29,6 +29,7 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 
 - The remote view shows the lineup set in the app, notes included, and follows every edit.
   It used to show each browser's own copy, which never changed.
+- The remote view shows the header logo set in the app, and follows every change.
 
 ## [1.7.0] - 2026-12-29
 

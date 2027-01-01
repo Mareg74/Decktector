@@ -138,6 +138,7 @@ pub fn run() {
             remote::remote_status,
             remote::set_remote_config,
             remote::set_remote_lineup,
+            remote::set_remote_logo,
             remote::remote_screens,
             remote::set_remote_screens,
             remote::remote_qr_svg,

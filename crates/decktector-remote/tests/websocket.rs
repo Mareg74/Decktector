@@ -7,7 +7,7 @@ use std::time::Duration;
 use decktector_core::sim::SimEngine;
 use decktector_core::Engine;
 use decktector_remote::server::{RemoteConfig, RemoteService};
-use decktector_remote::wire::{RemoteMessage, LINEUP_CHANNEL, SNAPSHOT_CHANNEL};
+use decktector_remote::wire::{RemoteMessage, LINEUP_CHANNEL, LOGO_CHANNEL, SNAPSHOT_CHANNEL};
 use decktector_remote::{AssetSource, RemoteScreen};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -400,6 +400,25 @@ async fn a_lineup_edit_reaches_a_browser_already_connected() {
 
     assert_eq!(next_message(&mut socket).await.payload, lineup("Before"));
     assert_eq!(next_message(&mut socket).await.payload, lineup("After"));
+}
+
+#[tokio::test]
+async fn the_logo_reaches_browsers_on_connect_and_on_every_change() {
+    let (service, port) = start_test_service().await;
+    service
+        .hub()
+        .set_logo(Some("data:image/png;base64,AA==".to_string()));
+
+    let mut socket = connect(&service, port).await;
+    assert_eq!(next_message(&mut socket).await.channel, SNAPSHOT_CHANNEL);
+    let message = next_message(&mut socket).await;
+    assert_eq!(message.channel, LOGO_CHANNEL);
+    assert_eq!(message.payload, "data:image/png;base64,AA==");
+
+    service.hub().set_logo(None);
+    let message = next_message(&mut socket).await;
+    assert_eq!(message.channel, LOGO_CHANNEL);
+    assert!(message.payload.is_null());
 }
 
 fn screen(id: &str, code: &str) -> RemoteScreen {

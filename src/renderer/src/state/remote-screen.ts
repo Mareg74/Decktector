@@ -29,7 +29,6 @@ const SAVE_RETRY_MS = 5_000
 /** What a screen shows and how — never what the app does with its outputs or network. */
 const SCREEN_SETTING_KEYS = [
   'theme',
-  'customLogo',
   'waveformSaturation',
   'waveformMirrored',
   'waveformOverviewMirrored',
@@ -70,11 +69,9 @@ export function parseScreenDisplay(raw: unknown, current: Settings): ScreenDispl
   if (!isRecord(raw) || !isRecord(raw.settings)) return null
   const stored = raw.settings
   const known = Object.fromEntries(
-    SCREEN_SETTING_KEYS.filter(
-      (key) =>
-        // The one setting whose default is `null`; it has its own check in the merge.
-        key === 'customLogo' || typeof stored[key] === typeof DEFAULT_SETTINGS[key]
-    ).map((key) => [key, stored[key]])
+    SCREEN_SETTING_KEYS.filter((key) => typeof stored[key] === typeof DEFAULT_SETTINGS[key]).map(
+      (key) => [key, stored[key]]
+    )
   )
   return {
     settings: pickScreenSettings(
