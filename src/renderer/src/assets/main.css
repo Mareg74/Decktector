@@ -2713,8 +2713,17 @@ input[type='checkbox']:focus-visible {
     border-color 0.15s ease;
 }
 
-.setting-btn:hover {
+.setting-btn:hover:not(:disabled) {
   background: var(--border-strong);
+}
+
+.setting-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ma2-resend {
+  cursor: default;
 }
 
 .setting-error {

@@ -3,8 +3,9 @@ import { useEffect } from 'react'
 import { describeMa2Status } from '../lib/ma2-output-config'
 import { parsePort } from '../lib/port'
 import type { Ma2OutputConfig } from '../model'
-import { connectMa2OutputStatus, useMa2OutputStore } from '../state/ma2-output'
+import { connectMa2OutputStatus, resendMa2MasterBpm, useMa2OutputStore } from '../state/ma2-output'
 import { useSettings } from '../state/settings'
+import { Ma2ResendRow } from './Ma2ResendRow'
 import { Ma2RoutesEditor } from './Ma2RoutesEditor'
 import { DraftTextRow, ToggleRow } from './SettingControls'
 import { useConnectedDeckIds } from './useConnectedDeckIds'
@@ -80,6 +81,7 @@ export function Ma2OutputSection(): React.JSX.Element {
         connectedDeckIds={connectedDeckIds}
         onChange={(routes) => change({ routes })}
       />
+      <Ma2ResendRow resend={status.resend} onResend={resendMa2MasterBpm} />
     </section>
   )
 }

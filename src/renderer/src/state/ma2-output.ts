@@ -11,7 +11,7 @@ interface Ma2OutputState {
 }
 
 export const useMa2OutputStore = create<Ma2OutputState>(() => ({
-  status: { state: 'off', message: null, routes: [] },
+  status: { state: 'off', message: null, routes: [], resend: { type: 'notConnected' } },
   passwordError: null
 }))
 
@@ -39,6 +39,19 @@ export function connectMa2OutputStatus(): () => void {
 
   return () => {
     pending.then((unlisten) => unlisten(), ignoreAttachFailure)
+  }
+}
+
+/**
+ * Sends the master's last BPM to the console again. Resolves to the BPM sent,
+ * or `null` if none was.
+ */
+export async function resendMa2MasterBpm(): Promise<number | null> {
+  try {
+    return await invoke<number | null>('resend_ma2_master_bpm')
+  } catch (error) {
+    console.error('Failed to send the last BPM to the grandMA2:', error)
+    return null
   }
 }
 

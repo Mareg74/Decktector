@@ -14,14 +14,16 @@ use decktector_core::EngineHandle;
 use socket2::{SockRef, TcpKeepalive};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep_until, timeout, timeout_at, Instant};
 
 use super::command::{login_line, round_bpm, speed_line};
 use super::config::{Password, ValidMa2Config};
 use super::link_timeout;
 use super::reply::{is_disabled, to_chars, LoginOutcome, ReplyBuffer};
+use super::resend::{Ma2Resend, ResendRequest};
 use super::service::{Ma2RouteStatus, Settings};
+use crate::config::TempoSource;
 use crate::feed::TempoFeed;
 use crate::reading::TempoReading;
 
@@ -84,20 +86,32 @@ pub(super) enum Interrupt {
     EngineGone,
 }
 
-/// What the output follows while it waits: its settings and the decks.
+/// What the output follows while it waits: its settings, the decks and the
+/// user's requests.
 pub(super) struct Inputs<'a> {
     handle: &'a EngineHandle,
     feed: TempoFeed,
     settings_rx: watch::Receiver<Settings>,
+    resend_rx: mpsc::Receiver<ResendRequest>,
+    /// The BPM of the last master that played, kept once it stops or leaves.
+    last_master_bpm: Option<u16>,
 }
 
 impl<'a> Inputs<'a> {
-    pub fn new(handle: &'a EngineHandle, settings_rx: watch::Receiver<Settings>) -> Self {
-        Self {
+    pub fn new(
+        handle: &'a EngineHandle,
+        settings_rx: watch::Receiver<Settings>,
+        resend_rx: mpsc::Receiver<ResendRequest>,
+    ) -> Self {
+        let mut inputs = Self {
             handle,
             feed: TempoFeed::new(handle),
             settings_rx,
-        }
+            resend_rx,
+            last_master_bpm: None,
+        };
+        inputs.remember_master_bpm();
+        inputs
     }
 
     /// The current settings; only later changes will interrupt a wait.
@@ -109,9 +123,24 @@ impl<'a> Inputs<'a> {
         self.feed.reading()
     }
 
+    fn resend(&self, config: &ValidMa2Config) -> Ma2Resend {
+        Ma2Resend::evaluate(config, self.feed.is_idle(), self.last_master_bpm)
+    }
+
+    fn remember_master_bpm(&mut self) {
+        let bpm = self.reading().master.and_then(|master| master.bpm);
+        self.last_master_bpm = bpm.and_then(round_bpm).or(self.last_master_bpm);
+    }
+
     /// Waits for the decks to change. Cancel-safe, like
     /// [`TempoFeed::next`].
     async fn decks_changed(&mut self) -> Result<(), Interrupt> {
+        self.next(false).await.map(|_| ())
+    }
+
+    /// Waits for the decks to change or, with `take_requests`, for the user
+    /// to ask for the last BPM again. Cancel-safe.
+    async fn next(&mut self, take_requests: bool) -> Result<Option<ResendRequest>, Interrupt> {
         tokio::select! {
             biased;
             changed = self.settings_rx.changed() => Err(match changed {
@@ -120,9 +149,14 @@ impl<'a> Inputs<'a> {
                 Err(_) => Interrupt::EngineGone,
             }),
             update = self.feed.next(self.handle) => match update {
-                Some(_) => Ok(()),
+                Some(_) => {
+                    self.remember_master_bpm();
+                    Ok(None)
+                }
                 None => Err(Interrupt::EngineGone),
             },
+            // Last, so that the decks are up to date when it is judged.
+            Some(request) = self.resend_rx.recv(), if take_requests => Ok(Some(request)),
         }
     }
 
@@ -174,15 +208,16 @@ enum Login {
     Accepted,
 }
 
-/// Connects, logs in and sends each route's BPM as it changes. Calls
-/// `report` with whether the login was confirmed and what the routes were
-/// last sent, once BPMs may go out and after each change.
+/// Connects, logs in and sends each route's BPM as it changes, or again when
+/// the user asks. Calls `report` with whether the login was confirmed, what
+/// the routes were last sent and whether the last BPM can be sent again, once
+/// BPMs may go out and after each change.
 pub(super) async fn run_session(
     config: &ValidMa2Config,
     password: Option<&Password>,
     timings: &Timings,
     inputs: &mut Inputs<'_>,
-    report: impl Fn(bool, Vec<Ma2RouteStatus>),
+    report: impl Fn(bool, Vec<Ma2RouteStatus>, Ma2Resend),
 ) -> SessionEnd {
     match try_session(config, password, timings, inputs, report).await {
         Ok(never) => match never {},
@@ -195,7 +230,7 @@ async fn try_session(
     password: Option<&Password>,
     timings: &Timings,
     inputs: &mut Inputs<'_>,
-    report: impl Fn(bool, Vec<Ma2RouteStatus>),
+    report: impl Fn(bool, Vec<Ma2RouteStatus>, Ma2Resend),
 ) -> Result<Infallible, SessionEnd> {
     let mut stream = connect(config.address, timings, inputs).await?;
     check_greeting(&mut stream, timings, inputs).await?;
@@ -214,14 +249,22 @@ async fn try_session(
         let mut check_again = false;
         if login != Login::Pending {
             check_again = send_changes(&mut stream, config, &mut sent, timings, inputs).await?;
-            report(login == Login::Accepted, route_statuses(config, &sent));
+            report(
+                login == Login::Accepted,
+                route_statuses(config, &sent),
+                inputs.resend(config),
+            );
         }
 
         tokio::select! {
             // In this order because a desk that never stops talking must not hold
             // the rest up, and because the last branch is always ready.
             biased;
-            changed = inputs.decks_changed() => changed?,
+            request = inputs.next(login != Login::Pending) => {
+                if let Some(request) = request? {
+                    resend_bpm(&mut stream, config, &mut sent, request, timings, inputs).await?;
+                }
+            }
             () = sleep_until(reply_deadline), if login == Login::Pending => {
                 login = Login::Unconfirmed;
             }
@@ -325,6 +368,35 @@ async fn send_changes(
     Ok(any_sent)
 }
 
+/// Sends the last master's BPM to every route that follows the master, even
+/// if it is the one last sent: the desk may have been changed by hand since.
+/// Does nothing if the decks no longer allow it or nobody waits for it.
+async fn resend_bpm(
+    stream: &mut TcpStream,
+    config: &ValidMa2Config,
+    sent: &mut [Option<u16>],
+    request: ResendRequest,
+    timings: &Timings,
+    inputs: &mut Inputs<'_>,
+) -> Result<(), SessionEnd> {
+    let Ma2Resend::Ready { bpm } = inputs.resend(config) else {
+        return Ok(());
+    };
+    if request.is_closed() {
+        return Ok(());
+    }
+    for (route, sent) in config.routes.iter().zip(sent) {
+        if route.source == TempoSource::Master {
+            let line = speed_line(route.speed_master, f64::from(bpm));
+            send(stream, line.as_bytes(), timings, inputs).await?;
+            *sent = Some(bpm);
+        }
+    }
+    // The window may have been closed meanwhile.
+    let _ = request.send(bpm);
+    Ok(())
+}
+
 fn route_statuses(config: &ValidMa2Config, sent: &[Option<u16>]) -> Vec<Ma2RouteStatus> {
     config
         .routes
@@ -378,8 +450,6 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::config::TempoSource;
-
     /// Bounds what must happen; never waited for in full by a passing test.
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -399,6 +469,11 @@ mod tests {
             reported_at: 0.0,
             active_loop: None,
         }
+    }
+
+    /// Nobody asks for the last BPM again.
+    fn inputs(handle: &EngineHandle, settings_rx: watch::Receiver<Settings>) -> Inputs<'_> {
+        Inputs::new(handle, settings_rx, mpsc::channel(1).1)
     }
 
     #[test]
@@ -424,7 +499,7 @@ mod tests {
     async fn a_settings_change_ends_a_wait() {
         let handle = EngineHandle::new();
         let (settings_tx, settings_rx) = watch::channel(Settings::default());
-        let mut inputs = Inputs::new(&handle, settings_rx);
+        let mut inputs = inputs(&handle, settings_rx);
 
         let (outcome, ()) = tokio::join!(timeout(PATIENCE, inputs.wait(pending::<()>())), async {
             settings_tx.send_replace(Settings::default());
@@ -439,9 +514,8 @@ mod tests {
         let handle = EngineHandle::new();
         let (_settings_tx, settings_rx) = watch::channel(Settings::default());
         let mut inputs = Inputs {
-            handle: &handle,
             feed: TempoFeed::new(&gone),
-            settings_rx,
+            ..inputs(&handle, settings_rx)
         };
 
         drop(gone);
@@ -454,7 +528,7 @@ mod tests {
     async fn the_decks_are_followed_during_a_wait() {
         let handle = EngineHandle::new();
         let (_settings_tx, settings_rx) = watch::channel(Settings::default());
-        let mut inputs = Inputs::new(&handle, settings_rx);
+        let mut inputs = inputs(&handle, settings_rx);
         handle.update_deck_state(deck(128.0));
 
         inputs.wait(std::future::ready(())).await.unwrap();
@@ -490,7 +564,7 @@ mod tests {
     async fn a_console_that_stopped_reading_does_not_block_a_write() {
         let handle = EngineHandle::new();
         let (_settings_tx, settings_rx) = watch::channel(Settings::default());
-        let mut inputs = Inputs::new(&handle, settings_rx);
+        let mut inputs = inputs(&handle, settings_rx);
         let timings = Timings {
             write: Duration::from_millis(20),
             ..Timings::default()
@@ -515,7 +589,7 @@ mod tests {
     async fn a_settings_change_ends_a_stalled_write() {
         let handle = EngineHandle::new();
         let (settings_tx, settings_rx) = watch::channel(Settings::default());
-        let mut inputs = Inputs::new(&handle, settings_rx);
+        let mut inputs = inputs(&handle, settings_rx);
         let (mut stream, _unread) = tokio::io::duplex(4);
         let timings = Timings {
             write: Duration::from_secs(3600),

@@ -62,6 +62,15 @@ pub fn set_ma2_output_config(
     apply(&service, config, password)
 }
 
+/// Sends the master's last BPM to the desk again. Returns the BPM sent, or
+/// `None` if none was: the status says whether it is possible.
+#[tauri::command]
+pub async fn resend_ma2_master_bpm(
+    service: State<'_, Arc<Ma2OutputService>>,
+) -> Result<Option<u16>, ()> {
+    Ok(service.resend_master_bpm().await)
+}
+
 /// The password goes first: the other way round, the first login would go
 /// without it.
 fn apply(

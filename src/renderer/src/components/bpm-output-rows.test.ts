@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createTarget } from '../lib/tempo-output-config'
-import type { SpeedMasterRoute } from '../model'
+import type { Ma2Resend, SpeedMasterRoute } from '../model'
+import { Ma2ResendRow } from './Ma2ResendRow'
 import { Ma2RoutesEditor } from './Ma2RoutesEditor'
 import { DraftTextRow } from './SettingControls'
 import { TempoTargetsEditor } from './TempoTargetsEditor'
@@ -41,6 +42,19 @@ describe('Ma2RoutesEditor', () => {
 
   it('says what an empty list means', () => {
     expect(renderRoutes([])).toContain('No Speed Masters yet')
+  })
+})
+
+describe('Ma2ResendRow', () => {
+  function render(resend: Ma2Resend): string {
+    return renderToStaticMarkup(createElement(Ma2ResendRow, { resend, onResend: vi.fn() }))
+  }
+
+  it('can be pressed only when the BPM can be sent', () => {
+    expect(render({ type: 'ready', bpm: 124 })).not.toContain('disabled')
+    for (const type of ['notConnected', 'noMasterRoute', 'decksInUse', 'noBpmYet'] as const) {
+      expect(render({ type })).toContain('disabled')
+    }
   })
 })
 

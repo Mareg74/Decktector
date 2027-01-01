@@ -708,3 +708,146 @@ async fn an_unusable_config_is_reported_until_it_is_fixed() {
     rig.service.set_config(config(console.address()));
     console.accept_login().await;
 }
+
+/// Plays the master at 124 BPM on a desk just logged in to, then stops it.
+async fn stopped_after_124(console: &Console, rig: &Rig) -> Connection {
+    rig.update_deck(playing(1, 124.0));
+    let mut connection = console.accept_login().await;
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 124");
+    rig.update_deck(paused(1, 124.0));
+    rig.wait_for(|status| status.resend == Ma2Resend::Ready { bpm: 124 })
+        .await;
+    connection
+}
+
+#[tokio::test]
+async fn resends_the_last_master_bpm_each_time_it_is_asked() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    let mut connection = stopped_after_124(&console, &rig).await;
+    connection.assert_quiet().await;
+
+    for _ in 0..2 {
+        assert_eq!(rig.service.resend_master_bpm().await, Some(124));
+        assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 124");
+    }
+    connection.assert_quiet().await;
+}
+
+#[tokio::test]
+async fn a_resend_leaves_the_speed_masters_of_single_decks_alone() {
+    let console = Console::start().await;
+    let rig = Rig::start(
+        Ma2OutputConfig {
+            routes: vec![
+                route("m", TempoSource::Master, 1),
+                route("d", TempoSource::Deck { deck_id: 1 }, 2),
+                route("n", TempoSource::Master, 3),
+            ],
+            ..config(console.address())
+        },
+        quick_retry(),
+    );
+    rig.update_deck(playing(1, 124.0));
+    let mut connection = console.accept_login().await;
+    for _ in 0..3 {
+        connection.next_line().await;
+    }
+    rig.update_deck(paused(1, 124.0));
+    rig.wait_for(|status| status.resend == Ma2Resend::Ready { bpm: 124 })
+        .await;
+
+    assert_eq!(rig.service.resend_master_bpm().await, Some(124));
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 124");
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.3 At 124");
+    connection.assert_quiet().await;
+}
+
+#[tokio::test]
+async fn no_resend_while_any_deck_plays_or_is_on_air() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    let mut connection = stopped_after_124(&console, &rig).await;
+
+    let on_air = DeckState {
+        is_on_air: true,
+        ..paused(2, 90.0)
+    };
+    for in_use in [playing(2, 90.0), on_air] {
+        rig.update_deck(in_use);
+        rig.wait_for(|status| status.resend == Ma2Resend::DecksInUse)
+            .await;
+        assert_eq!(rig.service.resend_master_bpm().await, None);
+
+        rig.update_deck(paused(2, 90.0));
+        rig.wait_for(|status| status.resend == Ma2Resend::Ready { bpm: 124 })
+            .await;
+    }
+    connection.assert_quiet().await;
+}
+
+#[tokio::test]
+async fn the_last_bpm_outlives_the_deck_and_the_connection() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    let connection = stopped_after_124(&console, &rig).await;
+
+    rig.engine
+        .handle
+        .device_disconnected(decktector_core::model::DeviceInfo {
+            deck_id: 1,
+            name: "CDJ".to_string(),
+            ip: "10.0.0.1".to_string(),
+        });
+    drop(connection);
+
+    let mut connection = console.accept_login().await;
+    rig.wait_for(|status| {
+        status.routes.iter().all(|route| route.bpm.is_none())
+            && status.resend == Ma2Resend::Ready { bpm: 124 }
+    })
+    .await;
+    // Not by itself.
+    connection.assert_quiet().await;
+    assert_eq!(rig.service.resend_master_bpm().await, Some(124));
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 124");
+}
+
+#[tokio::test]
+async fn a_bpm_played_before_the_output_was_on_can_be_resent() {
+    let console = Console::start().await;
+    let rig = Rig::start(Ma2OutputConfig::default(), quick_retry());
+    assert_eq!(rig.service.resend_master_bpm().await, None);
+    // Lets the service start: it only remembers what it saw playing.
+    tokio::time::sleep(QUIET_PERIOD).await;
+    rig.update_deck(playing(1, 124.0));
+    rig.update_deck(paused(1, 124.0));
+    tokio::time::sleep(QUIET_PERIOD).await;
+
+    rig.service.set_config(config(console.address()));
+    let mut connection = console.accept_login().await;
+    rig.wait_for(|status| status.resend == Ma2Resend::Ready { bpm: 124 })
+        .await;
+    assert_eq!(rig.service.resend_master_bpm().await, Some(124));
+    assert_eq!(connection.next_line().await, "SpecialMaster 3.1 At 124");
+}
+
+#[tokio::test]
+async fn says_why_nothing_can_be_resent() {
+    let console = Console::start().await;
+    let rig = Rig::start(config(console.address()), quick_retry());
+    // A track loaded on the master is not a tempo it played.
+    rig.update_deck(paused(1, 124.0));
+    let _connection = console.accept_login().await;
+    rig.wait_for(|status| status.resend == Ma2Resend::NoBpmYet)
+        .await;
+    assert_eq!(rig.service.resend_master_bpm().await, None);
+
+    rig.service.set_config(Ma2OutputConfig {
+        routes: vec![route("d", TempoSource::Deck { deck_id: 1 }, 1)],
+        ..config(console.address())
+    });
+    let _connection = console.accept_login().await;
+    rig.wait_for(|status| status.resend == Ma2Resend::NoMasterRoute)
+        .await;
+}

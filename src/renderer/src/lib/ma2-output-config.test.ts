@@ -4,6 +4,7 @@ import type { Ma2OutputStatus, Ma2State, SpeedMasterRoute } from '../model'
 import {
   createRoute,
   DEFAULT_MA2_OUTPUT,
+  describeMa2Resend,
   describeMa2Status,
   parseMa2Password,
   sanitizeMa2Output,
@@ -109,7 +110,7 @@ describe('describeMa2Status', () => {
   const enabled = { ...DEFAULT_MA2_OUTPUT, enabled: true }
 
   function status(state: Ma2State, message: string | null = null): Ma2OutputStatus {
-    return { state, message, routes: [] }
+    return { state, message, routes: [], resend: { type: 'notConnected' } }
   }
 
   it('says Off while disabled, whatever the backend reports', () => {
@@ -144,5 +145,17 @@ describe('describeMa2Status', () => {
     expect(describeMa2Status(status('off'), enabled, 'double quotes are not allowed')).toBe(
       'Not sending — the password cannot be used'
     )
+  })
+})
+
+describe('describeMa2Resend', () => {
+  it('announces the BPM, or says what is in the way', () => {
+    expect(describeMa2Resend({ type: 'ready', bpm: 124 })).toContain('124 BPM')
+    expect(describeMa2Resend({ type: 'decksInUse' })).toBe(
+      'Available when no deck is playing or on air'
+    )
+    expect(describeMa2Resend({ type: 'notConnected' })).toContain('connected')
+    expect(describeMa2Resend({ type: 'noBpmYet' })).toContain('not played')
+    expect(describeMa2Resend({ type: 'noMasterRoute' })).toContain('No Speed Master')
   })
 })

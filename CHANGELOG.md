@@ -13,6 +13,11 @@ the new version and date in the `chore(release)` commit; the `Build` workflow re
 
 ## [Unreleased]
 
+### Added
+
+- **Update BPM on grandMA2** — a button in the grandMA2 settings sends the Master's last
+  BPM to the console again, when no deck is playing or on air.
+
 ## [1.7.0] - 2026-12-29
 
 The decks' BPM sent to lighting and video software, over OSC, Ableton Link or grandMA2.

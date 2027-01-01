@@ -1,16 +1,22 @@
 //! The grandMA2 output service: keeps a session open and says how it goes.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use decktector_core::Engine;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, watch};
-use tokio::time::sleep;
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::time::{sleep, timeout};
 use ts_rs::TS;
 
 use super::config::{Ma2OutputConfig, Password};
+use super::resend::{Ma2Resend, ResendRequest};
 use super::session::{run_session, Inputs, Interrupt, SessionEnd, Timings};
 use crate::service::{lock, STATUS_BUFFER};
+
+/// How long [`Ma2OutputService::resend_master_bpm`] waits. A bit more than a
+/// desk that stopped reading may hold a command back.
+const RESEND_PATIENCE: Duration = Duration::from_secs(6);
 
 const REFUSED_MESSAGE: &str = "the console refused the login: check the user and the password";
 const UNCONFIRMED_MESSAGE: &str =
@@ -60,6 +66,8 @@ pub struct Ma2OutputStatus {
     pub message: Option<String>,
     /// One entry per route while BPMs can go out, empty otherwise.
     pub routes: Vec<Ma2RouteStatus>,
+    /// Whether the master's last BPM can be sent again by hand.
+    pub resend: Ma2Resend,
 }
 
 /// Everything the user sets. `Debug` is safe: [`Password`] masks itself.
@@ -77,6 +85,9 @@ pub struct Ma2OutputService {
     engine: Arc<dyn Engine>,
     timings: Timings,
     settings_tx: watch::Sender<Settings>,
+    resend_tx: mpsc::Sender<ResendRequest>,
+    /// Taken by [`Self::run`].
+    resend_rx: Mutex<Option<mpsc::Receiver<ResendRequest>>>,
     status_tx: broadcast::Sender<Ma2OutputStatus>,
     last_status: Mutex<Ma2OutputStatus>,
 }
@@ -87,10 +98,13 @@ impl Ma2OutputService {
     }
 
     pub(super) fn with_timings(engine: Arc<dyn Engine>, timings: Timings) -> Arc<Self> {
+        let (resend_tx, resend_rx) = mpsc::channel(1);
         Arc::new(Self {
             engine,
             timings,
             settings_tx: watch::channel(Settings::default()).0,
+            resend_tx,
+            resend_rx: Mutex::new(Some(resend_rx)),
             status_tx: broadcast::channel(STATUS_BUFFER).0,
             last_status: Mutex::new(Ma2OutputStatus::default()),
         })
@@ -119,6 +133,20 @@ impl Ma2OutputService {
         });
     }
 
+    /// Sends the BPM of the last master that played to the Speed Masters that
+    /// follow the master, for a desk that no longer has it. Only possible
+    /// while the status says [`Ma2Resend::Ready`]. Returns the BPM sent, or
+    /// `None` if none was.
+    pub async fn resend_master_bpm(&self) -> Option<u16> {
+        if !matches!(self.status().resend, Ma2Resend::Ready { .. }) {
+            return None;
+        }
+        let (request, sent) = oneshot::channel();
+        // Fails when another request is waiting: one is enough.
+        self.resend_tx.try_send(request).ok()?;
+        timeout(RESEND_PATIENCE, sent).await.ok()?.ok()
+    }
+
     /// Subscribes to status changes. Pair with [`Self::status`] to hydrate a
     /// fresh listener — changes emitted before this call are not replayed.
     pub fn subscribe(&self) -> broadcast::Receiver<Ma2OutputStatus> {
@@ -130,9 +158,17 @@ impl Ma2OutputService {
     }
 
     /// Runs until the engine's event stream closes. Trouble with the desk is
-    /// reported in the status and retried, never fatal.
+    /// reported in the status and retried, never fatal. To be called once.
     pub async fn run(self: Arc<Self>) {
-        let mut inputs = Inputs::new(self.engine.handle(), self.settings_tx.subscribe());
+        let Some(resend_rx) = lock(&self.resend_rx).take() else {
+            tracing::error!("the grandMA2 output is already running");
+            return;
+        };
+        let mut inputs = Inputs::new(
+            self.engine.handle(),
+            self.settings_tx.subscribe(),
+            resend_rx,
+        );
         loop {
             let settings = inputs.settings();
             match self.serve(&settings, &mut inputs).await {
@@ -164,7 +200,7 @@ impl Ma2OutputService {
                 settings.password.as_deref(),
                 &self.timings,
                 inputs,
-                |confirmed, routes| self.publish_session(confirmed, routes),
+                |confirmed, routes, resend| self.publish_session(confirmed, routes, resend),
             )
             .await;
             let delay = match end {
@@ -189,10 +225,11 @@ impl Ma2OutputService {
             state,
             message,
             routes: Vec::new(),
+            resend: Ma2Resend::NotConnected,
         });
     }
 
-    fn publish_session(&self, confirmed: bool, routes: Vec<Ma2RouteStatus>) {
+    fn publish_session(&self, confirmed: bool, routes: Vec<Ma2RouteStatus>, resend: Ma2Resend) {
         let (state, message) = if confirmed {
             (Ma2State::Connected, None)
         } else {
@@ -205,6 +242,7 @@ impl Ma2OutputService {
             state,
             message,
             routes,
+            resend,
         });
     }
 

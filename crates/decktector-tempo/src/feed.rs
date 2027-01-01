@@ -115,6 +115,15 @@ impl TempoFeed {
         read_tempo(&decks)
     }
 
+    /// Whether no deck is playing or on air, a stopped deck with its fader
+    /// open included.
+    pub fn is_idle(&self) -> bool {
+        !self
+            .decks
+            .values()
+            .any(|deck| deck.is_on_air || deck.play_state == PlayState::Playing)
+    }
+
     /// Whether the engine runs. Stopping it does not end the feed: the
     /// engine can be started again.
     pub fn engine_running(&self) -> bool {

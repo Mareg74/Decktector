@@ -44,8 +44,8 @@ pub use config::{
 };
 pub use link::{LinkOutputConfig, LinkOutputService, LinkOutputStatus};
 pub use ma2::{
-    CredentialProblem, Ma2OutputConfig, Ma2OutputService, Ma2OutputStatus, Ma2RouteStatus,
-    Ma2State, Password, SpeedMasterRoute, DEFAULT_PORT as MA2_DEFAULT_PORT,
+    CredentialProblem, Ma2OutputConfig, Ma2OutputService, Ma2OutputStatus, Ma2Resend,
+    Ma2RouteStatus, Ma2State, Password, SpeedMasterRoute, DEFAULT_PORT as MA2_DEFAULT_PORT,
 };
 pub use service::{TempoOutputService, FULL_REFRESH_PERIOD};
 pub use status::{MessageIssue, TargetIssue, TempoOutputStatus};

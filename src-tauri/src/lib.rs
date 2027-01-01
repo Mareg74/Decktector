@@ -132,6 +132,7 @@ pub fn run() {
             tempo::set_tempo_output_config,
             ma2::ma2_output_status,
             ma2::set_ma2_output_config,
+            ma2::resend_ma2_master_bpm,
             link::link_output_status,
             link::set_link_output_config,
             remote::remote_status,

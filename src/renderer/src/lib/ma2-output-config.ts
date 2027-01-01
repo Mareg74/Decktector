@@ -1,4 +1,4 @@
-import type { Ma2OutputConfig, Ma2OutputStatus, SpeedMasterRoute } from '../model'
+import type { Ma2OutputConfig, Ma2OutputStatus, Ma2Resend, SpeedMasterRoute } from '../model'
 import { isRecord } from './is-record'
 import { isPort } from './port'
 import { MASTER_SOURCE, parseSelectableSource } from './tempo-messages'
@@ -102,5 +102,21 @@ export function describeMa2Status(
       return 'Login refused — check the user and the password. Tries again every 30 seconds; switch the output off and on to try now.'
     case 'disconnected':
       return `Disconnected — ${status.message ?? 'the console is unreachable'}. Reconnects by itself.`
+  }
+}
+
+/** Line under the button that sends the master's last BPM again. */
+export function describeMa2Resend(resend: Ma2Resend): string {
+  switch (resend.type) {
+    case 'notConnected':
+      return 'Available once connected to the console'
+    case 'noMasterRoute':
+      return 'No Speed Master follows the Master'
+    case 'decksInUse':
+      return 'Available when no deck is playing or on air'
+    case 'noBpmYet':
+      return 'The Master has not played yet'
+    case 'ready':
+      return `Sends ${resend.bpm} BPM to the Speed Masters that follow the Master`
   }
 }

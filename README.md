@@ -277,7 +277,9 @@ BPM.
 - **grandMA2** — sets Speed Masters 3.1 to 3.16 to the BPM, rounded to a whole number.
   Enter the console's address, port (30000 by default), user and password, then pick a
   deck for each Speed Master. On the console, turn on Setup → Console → Global Settings →
-  Telnet → Login Enabled. Decktector reconnects by itself.
+  Telnet → Login Enabled. Decktector reconnects by itself. **Update BPM** sends the
+  Master's last BPM again to the Speed Masters that follow it, when no deck is playing or
+  on air.
 
 **Telnet is unencrypted**: others on the network may be able to read the grandMA2
 password. Use a dedicated grandMA2 user. The password is stored with the app's other settings, and is
